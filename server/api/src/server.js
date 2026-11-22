@@ -324,7 +324,7 @@ async function main() {
     if (!line) return fail(res, 422, 'empty_line', '说点什么再关');
     if (D.len(line) > 24) return fail(res, 422, 'line_too_long', '最多 24 字');
     const d = await repo.closeDoor(user.roomId, user.id, line);
-    broadcast(user.roomId, { type: 'door', state: 'closed', by: user.id }, { except: user.id, skipClosed: false });
+    broadcast(user.roomId, { type: 'door', state: 'closed', by: user.id, line }, { except: user.id, skipClosed: false });
     return json(res, 201, { door: { by: user.id, line: d.line } });
   }));
 

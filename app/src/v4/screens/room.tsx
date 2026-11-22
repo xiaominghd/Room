@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StatusBar,
   FlatList,
@@ -30,7 +30,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [door, setDoor] = useState<DoorState>('open');
   const [halfFrom, setHalfFrom] = useState<'open' | 'closed'>('open');
   const [theirDoor, setTheirDoor] = useState<'open' | 'closed'>('open');
-  const [theirLine] = useState('');
+  const [theirLine, setTheirLine] = useState('');
   const [closedLine, setClosedLine] = useState('');
   const [doorCard, setDoorCard] = useState(false);
   const [roomName, setRoomName] = useState('我们的房间');
@@ -74,7 +74,10 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         else if (ev.type === 'door') {
           const mine = ev.by === me.id;
           if (mine) setDoor(ev.state === 'closed' ? 'closed' : 'open');
-          else setTheirDoor(ev.state === 'closed' ? 'closed' : 'open');
+          else {
+            setTheirDoor(ev.state === 'closed' ? 'closed' : 'open');
+            setTheirLine(ev.line || '');
+          }
         }
       },
       (s) => setLive(s === 'open' ? 'open' : 'closed')
@@ -116,25 +119,15 @@ export function Room({ me }: { me: { id: string; name: string } }) {
 
   async function doKnock() {
     const v = line.trim();
-    if (!v) return nav.say('开门要先写一张卡');
+    if (!v) return nav.say('先写一句');
     try {
       const r = await api.knock(v);
       setLine('');
       setDoor('open');
-      merge([r.message]);
-    } catch {
-      nav.say('开门失败');
-    }
-  }
-
-  // 门口有卡：点了直接开门（demo 的 use-card），不写卡
-  async function useCard() {
-    try {
-      await api.knock('（用了门口的卡）');
       setDoorCard(false);
-      setDoor('open');
-      await refresh();
-      nav.say('门开了');
+      merge([r.message]);
+      await refresh(); // 对方关门期间排队的话，这时候补回来
+      nav.say('递出去了');
     } catch {
       nav.say('开门失败');
     }
@@ -143,7 +136,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   // 上拉手柄 → 半关（demo 里是 data-act="half"）
   const pan = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_e, g) => g.dy < -8,
+      onMoveShouldSetPanResponder: (_e, g) => g.dy < -60,
       onPanResponderRelease: () => setDoor('half'),
     })
   ).current;
@@ -233,7 +226,11 @@ export function Room({ me }: { me: { id: string; name: string } }) {
           <View style={st.closedHandle} />
           <View style={st.closedQuoteWrap}>
             <Text style={st.closedQuote}>{closedLine || '今晚到这儿'}</Text>
-            <Pressable style={st.doorCardLine} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}><Text style={st.doorCardTx}>门口有一张卡片</Text></Pressable>
+            {doorCard ? (
+              <Pressable style={st.doorCardLine} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}>
+                <Text style={st.doorCardTx}>门口有一张卡片</Text>
+              </Pressable>
+            ) : null}
           </View>
           <Pressable style={st.closedComposer} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}>
             <Text style={st.closedLine}>说一句，门就开</Text>
