@@ -1,4 +1,4 @@
-// 房间 · App 入口
+﻿// 房间 · App 入口
 // 24 个页面全都在（形态照 demo），里面先用假数据；聊天/登录/关门已经接真接口。
 import React, { useState } from 'react';
 import { SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';

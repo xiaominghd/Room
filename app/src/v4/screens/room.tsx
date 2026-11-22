@@ -1,5 +1,6 @@
 ﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  StatusBar,
   FlatList,
   KeyboardAvoidingView,
   PanResponder,
@@ -137,6 +138,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       style={[st.page, { paddingBottom: kbPad }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <StatusBar barStyle={door === 'closed' ? 'light-content' : 'dark-content'} />
       {/* 顶栏：左「我的」，右「相册」——不是底部 Tab */}
       <View style={st.topbar}>
         <Pressable onPress={() => nav.go('me')} hitSlop={12} style={st.iconBtn}>
@@ -213,9 +215,10 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       {/* 门关着：整屏暗下来，中间是门牌那句 */}
       {door === 'closed' ? (
         <View style={st.closedLayer}>
+          <View style={st.closedHandle} />
           <View style={st.closedQuoteWrap}>
-            <Text style={st.closedQuote}>{closedLine || '今晚想自己待一会儿，明早再聊'}</Text>
-            <Text style={st.closedHint}>门口有一张卡片</Text>
+            <Text style={st.closedQuote}>{closedLine || '今晚到这儿'}</Text>
+            <Pressable style={st.doorCardLine} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}><Text style={st.doorCardTx}>门口有一张卡片</Text></Pressable>
           </View>
           <Pressable style={st.closedComposer} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}>
             <Text style={st.closedLine}>说一句，门就开</Text>
@@ -299,15 +302,20 @@ const st = StyleSheet.create({
   sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center' },
   sendTx: { color: C.white, fontSize: 13 },
   closedLayer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.dark, justifyContent: 'space-between' },
+  closedHandle: { alignSelf: 'center', marginTop: 62, width: 58, height: 4, borderRadius: 2, backgroundColor: 'rgba(251,248,243,0.25)' },
   closedQuoteWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
   closedQuote: { fontSize: 17, lineHeight: 28, color: C.bg, textAlign: 'center' },
-  closedHint: { marginTop: 18, fontSize: 11, color: 'rgba(251,248,243,0.55)' },
+  doorCardLine: { marginTop: 20, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(251,248,243,0.4)' },
+  doorCardTx: { fontSize: 11, color: 'rgba(251,248,243,0.8)' },
   closedComposer: {
-    borderTopWidth: 1,
-    borderTopColor: C.line2,
-    paddingVertical: 18,
+    marginHorizontal: 16,
+    marginBottom: 22,
+    paddingVertical: 15,
     alignItems: 'center',
-    backgroundColor: C.bg,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(251,248,243,0.22)',
+    backgroundColor: 'rgba(251,248,243,0.06)',
   },
   closedLine: { fontSize: 14, color: 'rgba(251,248,243,0.75)' },
   halfLayer: {
