@@ -277,8 +277,8 @@ export function Room({ me }: { me: { id: string; name: string } }) {
           </Pressable>
         </View>
       ) : null}
-      {/* 门关着：整屏暗下来，中间是门牌那句 */}
-      {door === 'closed' ? (
+      {/* 门关着：整屏暗下来，中间是门牌那句。（刚开门时不渲染，否则会盖住写卡界面） */}
+      {door === 'closed' && !opened ? (
         <View style={st.closedLayer}>
           <View style={st.closedHandle} />
           <View style={st.closedQuoteWrap}>
