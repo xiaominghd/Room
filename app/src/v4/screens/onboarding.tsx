@@ -1,9 +1,9 @@
 ﻿import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Btn, Field, Note, Pad, Page, Sub, Title } from '../ui';
+import { Btn, Field, Note, Pad, Page, Sub, Title, useKeyboardPad } from '../ui';
 import { C } from '../theme';
 import { useNav } from '../nav';
-import { api, ApiError, getBase, setBase, setToken } from '../api';
+import { api, ApiError, setToken } from '../api';
 
 /* ---------------- 启动页 ---------------- */
 
@@ -27,11 +27,11 @@ export function Launch() {
 
 export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: string }) => void }) {
   const nav = useNav();
+  const kbPad = useKeyboardPad();
   const [phone, setPhone] = useState('');
   const [pass, setPass] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [host, setHost] = useState(getBase());
 
   async function go() {
     setErr('');
@@ -53,19 +53,13 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
 
   return (
     <Page>
-      <Pad>
+      <Pad style={{ paddingBottom: kbPad }}>
         <View style={{ height: 40 }} />
         <Title>登录</Title>
         <Field placeholder="手机号" value={phone} onChangeText={setPhone} keyboardType="number-pad" maxLength={11} />
         <Field placeholder="密码" value={pass} onChangeText={setPass} secureTextEntry />
         {err ? <Note>{err}</Note> : null}
         <Btn label={busy ? '稍等…' : '登录'} onPress={go} wide disabled={busy} />
-        <Field
-          placeholder="服务器地址"
-          value={host}
-          onChangeText={(v) => { setHost(v); setBase(v); }}
-          autoCapitalize="none"
-        />
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 18, marginTop: 18 }}>
           <Btn kind="link" label="没有账号，注册" onPress={() => nav.go('register')} />
           <Btn kind="link" label="忘记密码" onPress={() => nav.go('forgot-password')} />
@@ -79,6 +73,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
 
 export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: string }) => void }) {
   const nav = useNav();
+  const kbPad = useKeyboardPad();
   const [phone, setPhone] = useState('');
   const [p1, setP1] = useState('');
   const [p2, setP2] = useState('');
@@ -108,7 +103,7 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
 
   return (
     <Page>
-      <Pad>
+      <Pad style={{ paddingBottom: kbPad }}>
         <View style={{ height: 30 }} />
         <Title>注册</Title>
         <Field placeholder="手机号" value={phone} onChangeText={setPhone} keyboardType="number-pad" maxLength={11} />

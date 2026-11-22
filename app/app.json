@@ -1,4 +1,4 @@
-{
+﻿{
   "expo": {
     "name": "房间",
     "slug": "room",
@@ -6,7 +6,8 @@
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "android": {
-      "package": "com.demo.room"
+      "package": "com.demo.room",
+      "softwareKeyboardLayoutMode": "resize"
     }
   }
 }

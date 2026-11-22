@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { C, R } from '../theme';
-import { TOP_INSET } from '../ui';
+import { TOP_INSET, useKeyboardPad } from '../ui';
 import { useNav } from '../nav';
 import { api, ApiError, Msg, openStream } from '../api';
 
@@ -18,6 +18,7 @@ type Row = Msg & { pending?: boolean; failed?: boolean; clientId?: string };
 
 export function Room({ me }: { me: { id: string; name: string } }) {
   const nav = useNav();
+  const kbPad = useKeyboardPad();
   const [rows, setRows] = useState<Row[]>([]);
   const [text, setText] = useState('');
   const [half, setHalf] = useState(false); // 半关：写关门那句
@@ -110,7 +111,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   }
 
   return (
-    <KeyboardAvoidingView style={st.page} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[st.page, { paddingBottom: kbPad }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={st.topbar}>
         <Text style={st.roomTitle}>{roomName}</Text>
         <Pressable onPress={() => nav.go('room-info')} hitSlop={10}>

@@ -1,6 +1,6 @@
 // 设计组件：只放「形状」，不放业务。
 // 数值全部来自 demo/styles.css，和网页版一致。
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -13,6 +13,8 @@ import {
   ViewStyle,
   Platform,
   StatusBar,
+  Keyboard,
+  Dimensions,
 } from 'react-native';
 import { C, R, S } from './theme';
 
@@ -47,8 +49,29 @@ export function TopBar({
   );
 }
 
-export function Pad({ children, gap = 0 }: { children: React.ReactNode; gap?: number }) {
-  return <View style={{ paddingHorizontal: S.page, paddingTop: 8, gap }}>{children}</View>;
+// 键盘遮挡：安卓有的机型是 adjustResize（窗口自己变矮），有的是 adjustPan（不变矮）。
+// 这里只补「窗口没变矮」的那部分，两种情况都不会多推一截。
+export function useKeyboardPad() {
+  const [pad, setPad] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (e) => {
+      const win = Dimensions.get('window').height;
+      const screen = Dimensions.get('screen').height;
+      const shrunk = Math.max(0, screen - win);
+      const extra = e.endCoordinates.height - shrunk;
+      setPad(extra > 60 ? extra : 0);
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => setPad(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  return pad;
+}
+
+export function Pad({ children, gap = 0, style }: { children: React.ReactNode; gap?: number; style?: ViewStyle }) {
+  return <View style={[{ paddingHorizontal: S.page, paddingTop: 8, gap }, style]}>{children}</View>;
 }
 
 /* ---------------- 文字 ---------------- */
