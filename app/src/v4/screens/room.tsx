@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -29,6 +29,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [halfFrom, setHalfFrom] = useState<'open' | 'closed'>('open');
   const [theirDoor, setTheirDoor] = useState<'open' | 'closed'>('open');
   const [theirLine] = useState('');
+  const [closedLine, setClosedLine] = useState('');
   const [roomName, setRoomName] = useState('我们的房间');
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const listRef = useRef<FlatList<Row>>(null);
@@ -102,6 +103,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     if (!v) return nav.say('说点什么再关');
     try {
       await api.closeDoor(v);
+      setClosedLine(v);
       setLine('');
       setDoor('closed');
     } catch {
@@ -208,17 +210,23 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         </View>
       ) : null}
 
-      {/* 门关着：点一句就开 */}
+      {/* 门关着：整屏暗下来，中间是门牌那句 */}
       {door === 'closed' ? (
-        <Pressable style={st.closedComposer} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}>
-          <Text style={st.closedLine}>说一句，门就开</Text>
-        </Pressable>
+        <View style={st.closedLayer}>
+          <View style={st.closedQuoteWrap}>
+            <Text style={st.closedQuote}>{closedLine || '今晚想自己待一会儿，明早再聊'}</Text>
+            <Text style={st.closedHint}>门口有一张卡片</Text>
+          </View>
+          <Pressable style={st.closedComposer} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}>
+            <Text style={st.closedLine}>说一句，门就开</Text>
+          </Pressable>
+        </View>
       ) : null}
 
       {/* 半关层：写关门那句 */}
       {door === 'half' ? (
         <View style={st.halfLayer}>
-          <Pressable style={{ flex: 1 }} onPress={() => setDoor('open')} />
+          <Pressable style={{ flex: 1 }} onPress={() => { setLine(''); setDoor(halfFrom); }} />
           <View style={[st.halfSheet, { paddingBottom: 26 + kbPad }]}>
             <TextInput
               style={st.halfInput}
@@ -230,7 +238,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               autoFocus
             />
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 18 }}>
-              <Pressable onPress={() => setDoor('open')} hitSlop={10}>
+              <Pressable onPress={() => { setLine(''); setDoor(halfFrom); }} hitSlop={10}>
                 <Text style={st.halfBtn}>算了</Text>
               </Pressable>
               <Pressable onPress={halfFrom === 'closed' ? doKnock : doClose} hitSlop={10}>
@@ -290,6 +298,10 @@ const st = StyleSheet.create({
   },
   sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center' },
   sendTx: { color: C.white, fontSize: 13 },
+  closedLayer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.dark, justifyContent: 'space-between' },
+  closedQuoteWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
+  closedQuote: { fontSize: 17, lineHeight: 28, color: C.bg, textAlign: 'center' },
+  closedHint: { marginTop: 18, fontSize: 11, color: 'rgba(251,248,243,0.55)' },
   closedComposer: {
     borderTopWidth: 1,
     borderTopColor: C.line2,
@@ -297,7 +309,7 @@ const st = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: C.bg,
   },
-  closedLine: { fontSize: 14, color: C.ink3 },
+  closedLine: { fontSize: 14, color: 'rgba(251,248,243,0.75)' },
   halfLayer: {
     position: 'absolute',
     top: 0,
