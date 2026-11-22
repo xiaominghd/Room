@@ -5,7 +5,7 @@ import { SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { NavProvider, useNav } from './src/v4/nav';
 import { Sheets } from './src/v4/sheets';
 import { C } from './src/v4/theme';
-import { setToken } from './src/v4/api';
+import { api, setToken } from './src/v4/api';
 import { Toast } from './src/v4/ui';
 import { Invite, InviteH5, Launch, Login, Register } from './src/v4/screens/onboarding';
 import { Room } from './src/v4/screens/room';
@@ -83,8 +83,10 @@ function Shell() {
   const [me, setMe] = useState<Profile | null>(null);
   const nav = useNav();
   const logout = () => {
+    api.logout().catch(() => {});
     setToken('');
     setMe(null);
+    nav.reset('login');
   };
   return (
     <View style={{ flex: 1 }}>

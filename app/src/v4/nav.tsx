@@ -42,6 +42,7 @@ type Nav = {
   route: Route;
   go: (r: Route, day?: string) => void;
   back: () => void;
+  reset: (r: Route) => void;
   canBack: boolean;
   sheet: SheetName | null;
   open: (s: SheetName) => void;
@@ -72,6 +73,11 @@ export function NavProvider({ children, initial = 'launch' }: { children: React.
         setStack((s) => [...s, r]);
       },
       back: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
+      reset: (r) => {
+        setSheet(null);
+        setDayKey(undefined);
+        setStack([r]);
+      },
       canBack: stack.length > 1,
       sheet,
       open: (s) => setSheet(s),

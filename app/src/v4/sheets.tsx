@@ -5,6 +5,7 @@ import { Btn, BtnRow, Sheet, SheetTitle, SheetTx } from './ui';
 import { C, R } from './theme';
 import { useNav } from './nav';
 import { DAYS } from './data';
+import { api } from './api';
 
 export function Sheets({ onLogout }: { onLogout: () => void }) {
   const nav = useNav();
@@ -20,9 +21,12 @@ export function Sheets({ onLogout }: { onLogout: () => void }) {
             label="留"
             kind="rust"
             onPress={() => {
-              const d = DAYS.find((x) => x.key === nav.day) || DAYS[0];
-              d.keeps.me = true;
+              const key = nav.day || '2025-10-16';
               nav.close();
+              api.keep(key).then(() => {
+                const d = DAYS.find((x) => x.key === key);
+                if (d) d.keeps.me = true;
+              }).catch(() => {});
               nav.say('留住了');
             }}
           />
@@ -37,10 +41,11 @@ export function Sheets({ onLogout }: { onLogout: () => void }) {
             label="取消留"
             kind="rust"
             onPress={() => {
-              const d = DAYS.find((x) => x.key === nav.day) || DAYS[0];
-              d.keeps.me = false;
+              const key = nav.day || '2025-10-16';
               nav.close();
-              nav.say(d.keeps.them ? '你取消了，对方还留着' : '取消了');
+              const d = DAYS.find((x) => x.key === key);
+              api.unkeep(key).then(() => { if (d) d.keeps.me = false; }).catch(() => {});
+              nav.say(d && d.keeps.them ? '你取消了，对方还留着' : '取消了');
             }}
           />
         </BtnRow>

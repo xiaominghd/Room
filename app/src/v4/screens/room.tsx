@@ -88,7 +88,9 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   useEffect(() => {
     const close = openStream(
       (ev) => {
-        if (ev.type === 'message') merge([ev.message]);
+        if (ev.type === 'hello') refresh();
+        else if (ev.type === 'message') merge([ev.message]);
+        else if (ev.type === 'recall') setRows((p) => p.map((r) => (String(r.id) === String(ev.id) ? { ...r, body: null, recalledAt: 'now' } : r)));
         else if (ev.type === 'door') {
           const mine = ev.by === me.id;
           if (mine) setDoor(ev.state === 'closed' ? 'closed' : 'open');
@@ -235,9 +237,6 @@ export function Room({ me }: { me: { id: string; name: string } }) {
             <Pressable onPress={() => { setHalfFrom('open'); setDoor('half'); }} hitSlop={16} style={st.handle} />
           </View>
           <View style={st.composerRow}>
-            <Pressable style={st.iconBtnSm} onPress={() => nav.say('图片还没接')} accessibilityLabel="发图片">
-              <Ionicons name="image-outline" size={21} color={C.ink2} />
-            </Pressable>
             <TextInput
               style={st.input}
               value={text}
@@ -246,9 +245,6 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               placeholderTextColor={C.ink3}
               multiline
             />
-            <Pressable style={st.iconBtnSm} onPress={() => nav.say('语音还没接')} accessibilityLabel="语音">
-              <Ionicons name="mic-outline" size={21} color={C.ink2} />
-            </Pressable>
             <Pressable style={st.sendBtn} onPress={send} accessibilityLabel="发送">
               <Ionicons name="arrow-up" size={19} color={C.bg} />
             </Pressable>

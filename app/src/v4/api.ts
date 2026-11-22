@@ -64,6 +64,13 @@ export const api = {
   recall: (id: string | number) => call<{ ok: true }>('POST', `/v1/messages/${id}/recall`),
   closeDoor: (line: string) => call<{ door: { by: string; line: string } }>('POST', '/v1/door/close', { line }),
   knock: (card: string) => call<{ message: Msg; opened: boolean }>('POST', '/v1/door/knock', { card }),
+  logout: () => call<{ ok: true }>('POST', '/v1/auth/logout'),
+  patchRoom: (name: string) => call<{ room: { id: string; name: string } }>('PATCH', '/v1/room', { name }),
+  recode: () => call<{ joinCode: string }>('POST', '/v1/room/recode'),
+  day: (date: string) => call<any>('GET', `/v1/days/${date}`),
+  keep: (date: string) => call<{ kept: boolean }>('POST', `/v1/days/${date}/keep`),
+  unkeep: (date: string) => call<{ ok: true }>('DELETE', `/v1/days/${date}/keep`),
+  putMoment: (date: string, text: string) => call<{ ok: true }>('PUT', `/v1/days/${date}/moment`, { text }),
 };
 
 /**
