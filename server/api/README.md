@@ -1,4 +1,4 @@
-# API 骨架
+﻿# API 骨架
 
 零依赖启动：不装数据库也能跑（内存模式），装了数据库就切过去。
 
@@ -38,7 +38,7 @@ node test/api.test.js
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/v1/auth/register` | 手机号 + 密码；**自动建房**并坐 1 号位 |
+| POST | `/v1/auth/register` | 手机号 + 密码；**不带码就自动建房**（坐 1 号位），**带 `code` 就进那间房** |
 | POST | `/v1/auth/login` | 单设备：新登录顶掉旧会话 |
 | POST | `/v1/auth/logout` | 清会话 |
 | GET | `/v1/room/state` | 房间名、房间码、水位、成员、门的状态 |
@@ -47,6 +47,7 @@ node test/api.test.js
 | POST | `/v1/room/recode` | 换房间码（满员不许） |
 | POST | `/v1/messages` | 发文字；带 `clientId` 幂等；关门时 409 |
 | GET | `/v1/feed?after=` | 补拉；**关门的人返回空** |
+| GET | `/v1/stream?token=` | **实时推送（SSE）**：对方发消息、门开关、撤回都会推过来；关门的人不推 |
 | POST | `/v1/messages/:id/recall` | 2 分钟内可撤 |
 | POST | `/v1/door/close` | 关门那句不能空、≤24 字 |
 | POST | `/v1/door/knock` | 开门必须带卡，卡片进消息流 |
@@ -65,7 +66,7 @@ node test/api.test.js
 | AI | 写日记；写不出来落降级卡 |
 | 推送 | 只推新消息 |
 | 导出 | PDF / 纯文本 |
-| WebSocket | 实时推送（现在只能轮询 `/v1/feed`） |
+| 弱网重连 | SSE 由浏览器自动重连；补拉靠 `/v1/feed?after=` |
 | 限流 | 进房码尝试次数（安全，建议后补） |
 
 ---

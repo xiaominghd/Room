@@ -74,6 +74,37 @@ async function main() {
   }
 
   const routes = [];
+  // 实时推送：一个用户可以有多个连接（同一台设备多开也算），断开就清
+  const streams = new Map(); // userId -> Set<res>
+  const sseSend = (res, obj) => {
+    try { res.write(`data: ${JSON.stringify(obj)}\n\n`); } catch { /* 对端已断 */ }
+  };
+  const sseAdd = (uid, res) => {
+    if (!streams.has(uid)) streams.set(uid, new Set());
+    streams.get(uid).add(res);
+  };
+  const sseRemove = (uid, res) => {
+    const set = streams.get(uid);
+    if (!set) return;
+    set.delete(res);
+    if (!set.size) streams.delete(uid);
+  };
+  // 给房间里的另一个人推；关门的人不推（这是「关门真的收不到」的投递侧）
+  async function broadcast(roomId, event, { except = null, skipClosed = true } = {}) {
+    try {
+      const doors = skipClosed ? await repo.openDoors(roomId) : [];
+      const closed = new Set(doors.map((d) => d.byUser));
+      const members = await repo.members(roomId);
+      for (const m of members) {
+        if (m.id === except) continue;
+        if (closed.has(m.id)) continue;
+        const set = streams.get(m.id);
+        if (set) for (const res of set) sseSend(res, event);
+      }
+    } catch (e) {
+      console.error('[api] broadcast', e.message);
+    }
+  }
   const on = (method, pattern, handler) => {
     const keys = [];
     const re = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; })}$`);
@@ -105,9 +136,24 @@ async function main() {
     if (await repo.findUserByPhone(b.phone)) return fail(res, 409, 'phone_taken', '这个手机号注册过');
 
     const user = await repo.createUser({ phone: b.phone, passwordHash: hash(b.password) });
-    // 没有邀请 → 注册完自动建房，本人坐 1 号位
-    const room = await repo.createRoom({ name: '我们的房间', joinCode: code() });
-    const me = await repo.setUserRoom(user.id, room.id, 1, name());
+
+    // 带房间码来的（从邀请链接）→ 不建房，直接进那间房；
+    // 自己下载注册的 → 自动建一间房，本人坐 1 号位。
+    const wantJoin = String(b.code || '').trim().toUpperCase();
+    let room;
+    let me;
+    if (wantJoin) {
+      room = await repo.findRoomByCode(wantJoin);
+      if (!room) return fail(res, 404, 'no_such_room', '码不对');
+      const members = await repo.members(room.id);
+      if (members.length >= 2) return fail(res, 409, 'room_full', '这个房间已经满了');
+      const slot = members.some((m) => m.slot === 1) ? 2 : 1;
+      me = await repo.setUserRoom(user.id, room.id, slot, name());
+      if (members.length === 1) await repo.setJoinCode(room.id, null); // 满员：码立刻作废
+    } else {
+      room = await repo.createRoom({ name: '我们的房间', joinCode: code() });
+      me = await repo.setUserRoom(user.id, room.id, 1, name());
+    }
     const token = newToken();
     await repo.createSession(user.id, token);
     await repo.touchSeen(user.id, 0);
@@ -184,6 +230,42 @@ async function main() {
     return json(res, 200, { joinCode: next });
   }));
 
+  // ---- 实时推送（SSE）----
+  // 为什么不用 WebSocket：SSE 是浏览器内置的，断线自动重连，带 Last-Event-ID，
+  // 而这里只需要「服务器 → 客户端」一个方向。
+  on('GET', '/v1/stream', async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const token = url.searchParams.get('token') || '';
+    const s = await repo.findSession(token);
+    if (!s) return fail(res, 401, 'unauthorized', '先登录');
+    const user = await repo.findUserById(s.userId);
+    if (!user) return fail(res, 401, 'unauthorized', '先登录');
+
+    res.writeHead(200, {
+      ...CORS,
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    res.write('retry: 3000\n\n');
+    sseAdd(user.id, res);
+    sseSend(res, { type: 'hello', me: user.id, room: user.roomId });
+
+    // 心跳：每 25 秒一行注释，防止代理把连接掐掉
+    const beat = setInterval(() => {
+      try { res.write(': ping\n\n'); } catch {}
+    }, 25000);
+
+    const bye = () => {
+      clearInterval(beat);
+      sseRemove(user.id, res);
+    };
+    req.on('close', bye);
+    req.on('error', bye);
+    return undefined; // 连接保持打开，不 end
+  });
+
   // ---- 消息 ----
   on('POST', '/v1/messages', guard(async (req, res, { user }) => {
     const b = await body(req);
@@ -205,7 +287,9 @@ async function main() {
     const seq = await repo.nextSeq(user.roomId);
     const msg = await repo.insertMessage({
       roomId: user.roomId, dayId: day.id, seq, senderId: user.id, kind: 'text', body: text, clientId: b.clientId,
+      quoteId: b.quoteId || null,
     });
+    broadcast(user.roomId, { type: 'message', message: msg }, { except: user.id });
     return json(res, 201, { message: msg });
   }));
 
@@ -229,6 +313,7 @@ async function main() {
     if (!m) return fail(res, 404, 'no_such_message', '没有这条');
     const done = await repo.recallMessage(Number(params.id), user.id);
     if (!done) return fail(res, 409, 'cannot_recall', '超过 2 分钟，或者不是你的');
+    broadcast(user.roomId, { type: 'recall', id: Number(params.id) }, { except: user.id });
     return json(res, 200, { ok: true });
   }));
 
@@ -239,6 +324,7 @@ async function main() {
     if (!line) return fail(res, 422, 'empty_line', '说点什么再关');
     if (D.len(line) > 24) return fail(res, 422, 'line_too_long', '最多 24 字');
     const d = await repo.closeDoor(user.roomId, user.id, line);
+    broadcast(user.roomId, { type: 'door', state: 'closed', by: user.id }, { except: user.id, skipClosed: false });
     return json(res, 201, { door: { by: user.id, line: d.line } });
   }));
 
@@ -256,6 +342,8 @@ async function main() {
       clientId: `knock-${seq}`,
     });
     const opened = await repo.openDoor(user.roomId, user.id, seq);
+    broadcast(user.roomId, { type: 'message', message: msg }, { except: user.id });
+    broadcast(user.roomId, { type: 'door', state: 'open', by: user.id }, { except: user.id, skipClosed: false });
     return json(res, 201, { message: msg, opened: !!opened });
   }));
 

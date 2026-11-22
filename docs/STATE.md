@@ -84,7 +84,7 @@
   - 自测：`node _design/smoke.js`（105 项）、`python _design/check_dom.py`（结构）、`python _design/audit_elements.py`（97 个可点元素，0 死元素）
 - **`app/`**：旧的 React Native 原型（深色、7 天、说给自己）。**没有按 v4 改**，只当 Expo 工程骨架。
 - **`_design/`**：设计源 `room-app-wireframe.kui.fig`（34 画板）与解出的文案 `extract/frames2.txt`。
-- **后端**：`server/`（schema/seed/verify + compose）与 `server/api/`（骨架，零依赖，11 项测试通过）；数据库还没跑过。
+- **后端**：`server/`（schema/seed/verify + compose）与 `server/api/`（骨架 + 实时推送，零依赖，12 项测试通过）；数据库还没跑过。
 
 ---
 

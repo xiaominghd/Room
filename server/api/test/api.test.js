@@ -1,4 +1,4 @@
-// 接口测试：用内存实现，不需要数据库。
+﻿// 接口测试：用内存实现，不需要数据库。
 // 跑法：cd server/api && node --test test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -145,6 +145,62 @@ test('留：今天的日子不能留（第 0 天）', async () => {
   const r = await call('POST', `/v1/days/${state.body.today}/keep`);
   assert.equal(r.status, 409);
   assert.equal(r.body.error.code, 'window_closed');
+});
+
+test('实时推送：A 发消息，B 立刻收到（关门的人收不到）', async () => {
+  // A 建房
+  const a = await call('POST', '/v1/auth/register', { phone: '13800000011', password: '12345678' });
+  const at = a.body.token;
+  const code = a.body.room.joinCode;
+  // B 用码进房
+  const b = await call('POST', '/v1/auth/register', { phone: '13800000012', password: '12345678', code });
+  const bt = b.body.token;
+  assert.ok(b.body.room && b.body.room.id === a.body.room.id, 'B 应该进了同一间房');
+
+  // B 挂上 SSE
+  const ac = new AbortController();
+  const stream = await fetch(`${base}/v1/stream?token=${bt}`, { signal: ac.signal });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+
+  const readUntil = async (pred, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const left = Math.max(50, end - Date.now());
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise((r) => setTimeout(() => r({ timeout: true }), left)),
+      ]);
+      if (chunk.timeout) return null;
+      if (chunk.done) break;
+      buf += decoder.decode(chunk.value, { stream: true });
+      const events = buf.split('\n\n').filter((c) => c.startsWith('data: '));
+      for (const e of events) {
+        const obj = JSON.parse(e.slice(6));
+        if (pred(obj)) return obj;
+      }
+    }
+    return null;
+  };
+
+  const hello = await readUntil((o) => o.type === 'hello');
+  assert.ok(hello, '应该先收到 hello');
+
+  // A 发一条
+  await call('POST', '/v1/messages', { text: '在吗', clientId: 'sse-1' }, at);
+  const got = await readUntil((o) => o.type === 'message');
+  assert.ok(got, 'B 应该收到消息');
+  assert.equal(got.message.body, '在吗');
+
+  // B 关门之后，A 再发就收不到
+  await call('POST', '/v1/door/close', { line: '睡了' }, bt);
+  await call('POST', '/v1/messages', { text: '还在吗', clientId: 'sse-2' }, at);
+  const missed = await readUntil((o) => o.type === 'message' && o.message.body === '还在吗', 1200);
+  assert.equal(missed, null, '关门的人不该收到');
+
+  ac.abort();
 });
 
 test('此刻：空的不行，写了能读到', async () => {

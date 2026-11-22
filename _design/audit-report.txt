@@ -75,7 +75,7 @@
                    feedback         back                        
                    live             back                        
 live.js 绑定         live             NONE                        登录
-live.js 绑定         live             NONE                        注册并建房
+live.js 绑定         live             NONE                        注册
 live.js 绑定         live             NONE                        发送
 live.js 绑定         live             NONE                        关门
 live.js 绑定         live             NONE                        带卡开门
