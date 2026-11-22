@@ -1,8 +1,9 @@
-# 后端环境：从零跑起来
+﻿# 后端环境：从零跑起来
 
 > 给执行的人或 AI。目标：**一条命令起数据库，三条命令验证规则生效**。
 > 依据：`docs/DATA-MODEL.md`（v0.2）、`server/schema.sql`、`server/seed.sql`、`server/verify.sql`。
-> 状态：SQL 已按模型写全，但**没有在真实 Postgres 上跑过**（写这份文档的机器没有 Docker）。
+> 状态：**2026-11-22 已在本机跑通**（Docker Desktop + `postgres:16-alpine` + `room-api`）。
+> 实测结果见第 0 节的「实测记录」。第一次跑时修掉了三个问题，见第 11 节。
 
 ---
 
@@ -19,6 +20,17 @@
    - 删掉留的票再调用 → 原文被删、日记留下
 
 任何一条没达到，就是没做完。
+
+### 实测记录（2026-11-22，本机）
+
+| 项 | 结果 |
+|---|---|
+| `docker compose ps` | `room-db` 健康、`room-api` 起来了 |
+| `\dt` | 11 张表（含 `sessions`） |
+| 种子 | 两行：`2025-10-16 小满 rev=1` / `2025-10-16 阿澄 rev=1` |
+| `verify.sql` | 13 条全部按预期报错；`purge_day` 有人留 → 剩 1 条，没人留 → 剩 0 条 |
+| API 冒烟 | 注册 → 发消息 → 关门（拉 0 条）→ 带卡开门（拉 2 条），数据真的落到 Postgres |
+| 中文 | `你好，Postgres 中文测试` 存进去 16 字 / 30 字节，读回来一字不差 |
 
 ---
 
@@ -85,7 +97,24 @@ docker compose up -d
 docker compose ps
 ```
 
-第一行 `Copy-Item` 只是为了有个本地密码文件；`.env` 已经在 `.gitignore` 里（如果没有，加一行）。
+第一行 `Copy-Item` 只是为了有个本地密码文件；`.env` 已经在 `.gitignore` 里。
+
+这一步会起两个容器：
+
+| 容器 | 是什么 |
+|---|---|
+| `room-db` | Postgres 16，第一次启动自动跑 `schema.sql` + `seed.sql` |
+| `room-api` | 我们自己的 API 服务（`server/api`，Node 22） |
+
+`room-api` 会等 `room-db` 健康之后才启动，连的是 `postgres://room:...@db:5432/room`。
+API 起来之后可以打一下：
+
+```powershell
+curl.exe -s http://127.0.0.1:8080/v1/room/state
+# {"error":{"code":"unauthorized","message":"先登录"}}
+```
+
+看到这句就说明服务通了。
 
 等健康检查通过：
 
@@ -148,11 +177,14 @@ docker compose exec -T db psql -U room -d room -v ON_ERROR_STOP=1 -f /docker-ent
 docker compose exec -T db psql -U room -d room -f /docker-entrypoint-initdb.d/../verify.sql
 ```
 
-如果 `verify.sql` 没被挂进去，用复制进去的方式：
+`verify.sql` 没有挂进容器（怕它每次启动都跑），用复制的方式：
 
 ```powershell
-Get-Content .\verify.sql | docker compose exec -T db psql -U room -d room
+docker cp .\verify.sql room-db:/tmp/verify.sql
+docker exec room-db psql -U room -d room -f /tmp/verify.sql
 ```
+
+> 不要用 `Get-Content | docker exec -i` 的方式：PowerShell 管道会把中文按 GBK 传进去，SQL 会报语法错。
 
 **expectation**：标了「期望：ERROR」的 13 条，每条都真的报错。
 逐条对照 `server/verify.sql` 里的注释，重点看：
@@ -225,7 +257,19 @@ docker compose exec db psql -U room -d room -c "select count(*) from messages wh
 
 ---
 
-## 11. 交接给下一个 AI 的提示词
+## 11. 第一次跑时修掉的三个问题（2026-11-22）
+
+这三处只有真的跑起来才会暴露，记下来免得以后重犯：
+
+| 问题 | 现象 | 怎么修 |
+|---|---|---|
+| `room_today()` 写在 `rooms` 建表之前 | 初始化第一句就报 `relation "rooms" does not exist`，一张表都没建 | `language sql` 会在**创建时**校验表，函数必须放在建表之后 |
+| 引用的复合外键要 `(id, room_id)` 唯一 | 建 `messages` 时报 `no unique constraint matching given keys` | 先 `alter table messages add constraint messages_id_room unique (id, room_id)`，再建 `quote_in_room` 外键（外键不能写在内联约束里） |
+| 种子数据写了显式 id，没推序列 | 后面插入撞 `days_pkey` | 种子里加一句 `select setval(pg_get_serial_sequence('days','id'), 1000, true)` |
+
+另外 `verify.sql` 改成了**每条独立执行**：原来包在一个事务里，第一条失败会让后面全部连锁报错，看不出到底哪条规则没锁住。
+
+## 12. 交接给下一个 AI 的提示词
 
 直接复制这段：
 
@@ -248,7 +292,7 @@ docker compose exec db psql -U room -d room -c "select count(*) from messages wh
 
 ---
 
-## 12. 这份文档之后
+## 13. 这份文档之后
 
 数据库跑通后，后端还剩三块，按顺序：
 

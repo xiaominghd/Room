@@ -1,0 +1,17 @@
+{
+  "name": "room-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "房间 · API 骨架（零依赖启动，Postgres 适配器可选）",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

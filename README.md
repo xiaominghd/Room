@@ -37,6 +37,7 @@
 | [docs/BACKEND.md](docs/BACKEND.md) | 后端清单（**落后于 v4，待重写**） |
 | [docs/STATE.md](docs/STATE.md) | 进度与待办 |
 | [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) | 后端环境搭建（Docker + Postgres，可交给别人执行） |
+| [server/api/README.md](server/api/README.md) | API 骨架：16 个接口、零依赖启动、11 项测试 |
 | [docs/AGREEMENTS.md](docs/AGREEMENTS.md) | 工作约定 |
 
 ## 自测

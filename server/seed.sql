@@ -1,4 +1,4 @@
--- 种子数据：和 demo 里那几天对得上（10 月 16 日留过、10 月 17 日今天）
+﻿-- 种子数据：和 demo 里那几天对得上（10 月 16 日留过、10 月 17 日今天）
 -- 用法：psql -f seed.sql（在 schema.sql 之后跑）
 -- 目的：让数据库里能直接看到「一天、两篇日记、一条留、一条私人标记」。
 
@@ -12,9 +12,12 @@ insert into users (id, phone, password_hash, room_id, slot, username, joined_at)
   ('11111111-1111-1111-1111-1111111111b2', '13800000002', '$2b$12$demo', '11111111-1111-1111-1111-111111111111', 2, '阿澄', '2025-09-12');
 
 -- 两天
-insert into days (id, room_id, day, anchor_seq) values
+insert into days (id, room_id, day, anchor_seq) overriding system value values
   (1, '11111111-1111-1111-1111-111111111111', '2025-10-16', 1),
   (2, '11111111-1111-1111-1111-111111111111', '2025-10-17', 5);
+
+-- 显式写了 id，要把自增序列往后推，否则后面 insert 会撞主键
+select setval(pg_get_serial_sequence('days', 'id'), 1000, true);
 
 -- 10 月 16 日那晚的四句话
 insert into messages (room_id, day_id, seq, sender_id, kind, body, client_id, created_at) values

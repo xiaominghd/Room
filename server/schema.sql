@@ -1,4 +1,4 @@
--- 房间 · 数据库结构
+﻿-- 房间 · 数据库结构
 -- 依据：docs/DATA-MODEL.md（v0.2）+ docs/DECISIONS.md（已定的十件事）
 -- 目标：PostgreSQL 16
 -- 说明：本文件按「依赖顺序」建表，可直接整段执行。
@@ -10,15 +10,6 @@ begin;
 -- 0. 通用：房间时区与「今天」
 -- ---------------------------------------------------------------------------
 
--- 全库只有一个地方把「现在」变成「房间里的一天」。
--- 代码里不许出现 CURRENT_DATE / now()::date / created_at + 21d。
-create or replace function room_today(p_room uuid)
-returns date
-language sql stable
-as $$
-  select (now() at time zone r.room_tz)::date
-  from rooms r where r.id = p_room;
-$$;
 
 -- ---------------------------------------------------------------------------
 -- 1. 房间
@@ -37,6 +28,17 @@ create table rooms (
   constraint tz_fixed  check (room_tz = 'Asia/Shanghai')
 );
 create unique index rooms_join_code on rooms (join_code) where join_code is not null;
+
+-- 全库只有一个地方把「现在」变成「房间里的一天」。
+-- 代码里不许出现 CURRENT_DATE / now()::date / created_at + 21d。
+-- 必须在 rooms 建表之后定义：language sql 会在创建时校验表是否存在。
+create or replace function room_today(p_room uuid)
+returns date
+language sql stable
+as $$
+  select (now() at time zone r.room_tz)::date
+  from rooms r where r.id = p_room;
+$$;
 
 -- 取号：同一间房串行，回滚不烧号
 create or replace function next_seq(p_room uuid)
@@ -82,6 +84,15 @@ create table users (
 create unique index users_phone on users (phone) where phone is not null;
 create unique index users_slot  on users (room_id, slot) where room_id is not null;   -- 一间房只能坐两个人
 create unique index users_name  on users (room_id, lower(btrim(username))) where room_id is not null;
+
+-- 会话：单设备（一个账号同时只有一个有效会话）
+create table sessions (
+  token       text primary key,
+  user_id     uuid not null references users(id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  revoked_at  timestamptz
+);
+create unique index sessions_one_active on sessions (user_id) where revoked_at is null;
 
 -- ---------------------------------------------------------------------------
 -- 3. 一天
@@ -214,12 +225,13 @@ create table messages (
     check (recalled_at is null or (body is null and media_id is null)),
   -- 卡片必须有正文，且只有卡片能带「门口」状态
   constraint card_has_body check (kind <> 'card' or btrim(coalesce(body, '')) <> ''),
-  constraint door_only_card check (card_delivered_at is null or kind = 'card'),
-  -- 引用：同一间房内自引用
-  constraint quote_in_room
-    foreign key (quote_id, room_id) references messages (id, room_id) on delete set null (quote_id)
+  constraint door_only_card check (card_delivered_at is null or kind = 'card')
 );
 create unique index messages_seq   on messages (room_id, seq);
+-- 复合外键（引用必须同房）需要一个 (id, room_id) 的唯一约束，所以先建约束再加外键
+alter table messages add constraint messages_id_room unique (id, room_id);
+alter table messages add constraint quote_in_room
+  foreign key (quote_id, room_id) references messages (id, room_id) on delete set null (quote_id);
 create unique index messages_client on messages (room_id, sender_id, client_id);
 create index messages_day          on messages (day_id, seq);
 -- 门口同时只有一张卡

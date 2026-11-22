@@ -1,0 +1,220 @@
+﻿// Postgres 实现：语句和 server/schema.sql 对得上。
+// 需要 `npm i pg`；没有装也能启动（打不开就报一句清楚的话）。
+const q = (text, values) => ({ text, values });
+
+export async function createPgRepo(connectionString) {
+  let pg;
+  try {
+    pg = await import('pg');
+  } catch {
+    throw new Error('缺少 pg 依赖：在 server/api 里执行 npm install');
+  }
+  const pool = new pg.default.Pool({ connectionString, max: 4 });
+
+  const one = async (text, values) => (await pool.query(text, values)).rows[0] || null;
+  const many = async (text, values) => (await pool.query(text, values)).rows;
+
+  return {
+    kind: 'pg',
+    pool,
+
+    // ---- 账号 ----
+    async createUser({ phone, passwordHash }) {
+      return one(
+        `insert into users (phone, password_hash) values ($1,$2)
+         returning id, phone, room_id as "roomId", slot, username`,
+        [phone, passwordHash]
+      );
+    },
+    async findUserByPhone(phone) {
+      return one(
+        `select id, phone, password_hash as "passwordHash", room_id as "roomId", slot, username
+         from users where phone = $1`, [phone]
+      );
+    },
+    async findUserById(uid) {
+      return one(
+        `select id, phone, room_id as "roomId", slot, username, deleted_at as "deletedAt"
+         from users where id = $1`, [uid]
+      );
+    },
+    async setUserRoom(uid, roomId, slot, username) {
+      return one(
+        `update users set room_id=$2, slot=$3, username=$4, joined_at=now()
+         where id=$1
+         returning id, room_id as "roomId", slot, username`, [uid, roomId, slot, username]
+      );
+    },
+    async setUserName(uid, username) {
+      return one(`update users set username=$2 where id=$1 returning id, username`, [uid, username]);
+    },
+    async touchSeen(uid, s) {
+      await pool.query(`update users set last_seen_seq = greatest(last_seen_seq, $2) where id=$1`, [uid, s]);
+    },
+
+    // ---- 会话（表在 schema 里没有：这里用一张小表，见 README「下一版要补」） ----
+    async createSession(uid, token) {
+      // 单设备：新登录顶掉旧会话
+      await pool.query(`update sessions set revoked_at=now() where user_id=$1 and revoked_at is null`, [uid]);
+      await pool.query(`insert into sessions (token, user_id) values ($1,$2)`, [token, uid]);
+      return token;
+    },
+    async findSession(token) {
+      const row = await one(
+        `select token, user_id as "userId" from sessions
+         where token=$1 and revoked_at is null`, [token]
+      );
+      return row;
+    },
+    async revokeSession(token) {
+      await pool.query(`update sessions set revoked_at=now() where token=$1`, [token]);
+    },
+
+    // ---- 房间 ----
+    async createRoom({ name, joinCode }) {
+      return one(
+        `insert into rooms (name, join_code) values ($1,$2)
+         returning id, name, join_code as "joinCode", seq_counter as "seqCounter"`, [name, joinCode]
+      );
+    },
+    async getRoom(rid) {
+      return one(
+        `select id, name, join_code as "joinCode", seq_counter as "seqCounter"
+         from rooms where id=$1`, [rid]
+      );
+    },
+    async findRoomByCode(code) {
+      return one(
+        `select id, name, join_code as "joinCode", seq_counter as "seqCounter"
+         from rooms where join_code=$1`, [code]
+      );
+    },
+    async setRoomName(rid, name) {
+      return one(`update rooms set name=$2 where id=$1 returning id, name`, [rid, name]);
+    },
+    async setJoinCode(rid, code) {
+      return one(`update rooms set join_code=$2 where id=$1 returning id, join_code as "joinCode"`, [rid, code]);
+    },
+    async members(rid) {
+      return many(
+        `select id, username, slot from users
+         where room_id=$1 and deleted_at is null order by slot`, [rid]
+      );
+    },
+    async nextSeq(rid) {
+      const row = await one(`update rooms set seq_counter = seq_counter + 1 where id=$1 returning seq_counter as s`, [rid]);
+      return row.s;
+    },
+
+    // ---- 消息 ----
+    async insertMessage(m) {
+      return one(
+        `insert into messages (room_id, day_id, seq, sender_id, kind, body, media_id, client_id, quote_id, quote_day)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         returning id, seq, kind, body, sender_id as "senderId", created_at as "createdAt"`,
+        [m.roomId, m.dayId, m.seq, m.senderId, m.kind, m.body || null, m.mediaId || null, m.clientId, m.quoteId || null, m.quoteDay || null]
+      );
+    },
+    async findByClientId(rid, senderId, clientId) {
+      return one(
+        `select id, seq, kind, body, sender_id as "senderId", created_at as "createdAt"
+         from messages where room_id=$1 and sender_id=$2 and client_id=$3`, [rid, senderId, clientId]
+      );
+    },
+    async listMessages(rid, afterSeq, limit) {
+      return many(
+        `select id, seq, kind, body, sender_id as "senderId",
+                recalled_at as "recalledAt", created_at as "createdAt"
+         from messages where room_id=$1 and seq > $2
+         order by seq asc limit $3`, [rid, afterSeq, limit]
+      );
+    },
+    async findMessage(id) {
+      return one(`select id, seq, sender_id as "senderId", recalled_at as "recalledAt" from messages where id=$1`, [id]);
+    },
+    async recallMessage(id, senderId) {
+      return one(
+        `update messages set recalled_at=now(), body=null, media_id=null
+         where id=$1 and sender_id=$2 and recalled_at is null
+           and now() - created_at <= interval '120 seconds'
+         returning id`, [id, senderId]
+      );
+    },
+
+    // ---- 门 ----
+    async closeDoor(rid, uid, line) {
+      return one(
+        `insert into door_closures (room_id, by_user, line) values ($1,$2,$3)
+         returning id, line, closed_at as "closedAt"`, [rid, uid, line]
+      );
+    },
+    async openDoors(rid) {
+      return many(
+        `select id, by_user as "byUser", line, closed_at as "closedAt"
+         from door_closures where room_id=$1 and opened_at is null`, [rid]
+      );
+    },
+    async openDoor(rid, uid, cardSeq) {
+      return one(
+        `update door_closures set opened_at=now(), key_card_seq=$3
+         where room_id=$1 and by_user=$2 and opened_at is null
+         returning id`, [rid, uid, cardSeq]
+      );
+    },
+
+    // ---- 一天 ----
+    async ensureDay(rid, day) {
+      return one(
+        `insert into days (room_id, day) values ($1,$2)
+         on conflict (room_id, day) do update set day = excluded.day
+         returning id, day, anchor_seq as "anchorSeq"`, [rid, day]
+      );
+    },
+    async getDay(rid, day) {
+      return one(`select id, day, anchor_seq as "anchorSeq" from days where room_id=$1 and day=$2`, [rid, day]);
+    },
+    async daysOf(rid) {
+      return many(`select id, day, anchor_seq as "anchorSeq" from days where room_id=$1 order by day`, [rid]);
+    },
+
+    // ---- 留 ----
+    async keep(dayId, uid) {
+      await pool.query(`insert into day_keeps (day_id, user_id) values ($1,$2) on conflict do nothing`, [dayId, uid]);
+      return true;
+    },
+    async unkeep(dayId, uid) {
+      await pool.query(`delete from day_keeps where day_id=$1 and user_id=$2`, [dayId, uid]);
+      return true;
+    },
+    async keepsOf(dayId) {
+      return many(`select user_id as "userId" from day_keeps where day_id=$1`, [dayId]);
+    },
+
+    // ---- 日记 ----
+    async cardsOf(dayId) {
+      return many(
+        `select for_user as "forUser", rev, text, status from day_cards where day_id=$1 order by rev`, [dayId]
+      );
+    },
+    async putCard({ dayId, forUser, rev, text, status = 'ok' }) {
+      await pool.query(
+        `insert into day_cards (day_id, for_user, rev, text, status)
+         values ($1,$2,$3,$4,$5)
+         on conflict (day_id, for_user, rev) do update set text = excluded.text, status = excluded.status`,
+        [dayId, forUser, rev, text, status]
+      );
+    },
+
+    // ---- 此刻 ----
+    async putMoment(dayId, uid, text) {
+      await pool.query(
+        `insert into day_moments (day_id, user_id, text) values ($1,$2,$3)
+         on conflict (day_id, user_id) do update set text = excluded.text, updated_at = now()`,
+        [dayId, uid, text]
+      );
+    },
+    async momentsOf(dayId) {
+      return many(`select user_id as "userId", text from day_moments where day_id=$1`, [dayId]);
+    },
+  };
+}
