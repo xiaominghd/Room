@@ -1,4 +1,4 @@
-// 内存实现：把 Repo 的每个方法用数组做一遍。
+﻿// 内存实现：把 Repo 的每个方法用数组做一遍。
 // 用途：本地跑测试、演示；不落盘，重启就没了。
 import { randomUUID } from 'node:crypto';
 
@@ -128,10 +128,11 @@ export function createMemoryRepo() {
       return db.doors.filter((d) => d.roomId === rid && d.openedAt === null);
     },
     async openDoor(rid, uid, cardSeq) {
-      const d = db.doors.find((x) => x.roomId === rid && x.byUser === uid && x.openedAt === null);
-      if (!d) return null;
-      Object.assign(d, { openedAt: Date.now(), keyCardSeq: cardSeq });
-      return d;
+      // 把这人所有还没开的门都打开（历史脏数据也不留残）
+      const list = db.doors.filter((x) => x.roomId === rid && x.byUser === uid && x.openedAt === null);
+      if (!list.length) return null;
+      for (const d of list) Object.assign(d, { openedAt: Date.now(), keyCardSeq: cardSeq });
+      return list[0];
     },
 
     // ---- 一天 ----

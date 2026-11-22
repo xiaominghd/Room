@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StatusBar,
   FlatList,
@@ -33,6 +33,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [theirLine, setTheirLine] = useState('');
   const [closedLine, setClosedLine] = useState('');
   const [doorCard, setDoorCard] = useState(false);
+  const [busyDoor, setBusyDoor] = useState(false);
   const [roomName, setRoomName] = useState('我们的房间');
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const listRef = useRef<FlatList<Row>>(null);
@@ -62,6 +63,16 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       try {
         const st = await api.state();
         if (st.room) setRoomName(st.room.name);
+        // 门的唯一真源：进房先用服务端状态校准
+        for (const d of st.doors || []) {
+          if (d.by === me.id) {
+            setDoor('closed');
+            setClosedLine(d.line || '');
+          } else {
+            setTheirDoor('closed');
+            setTheirLine(d.line || '');
+          }
+        }
       } catch {}
       await refresh();
     })();
@@ -105,22 +116,28 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   }
 
   async function doClose() {
+    if (busyDoor) return;
     const v = line.trim();
     if (!v) return nav.say('说点什么再关');
     try {
+      setBusyDoor(true);
       await api.closeDoor(v);
       setClosedLine(v);
       setLine('');
       setDoor('closed');
     } catch {
       nav.say('关门失败');
+    } finally {
+      setBusyDoor(false);
     }
   }
 
   async function doKnock() {
+    if (busyDoor) return;
     const v = line.trim();
     if (!v) return nav.say('先写一句');
     try {
+      setBusyDoor(true);
       const r = await api.knock(v);
       setLine('');
       setDoor('open');
@@ -130,6 +147,8 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       nav.say('递出去了');
     } catch {
       nav.say('开门失败');
+    } finally {
+      setBusyDoor(false);
     }
   }
 
@@ -137,7 +156,10 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const pan = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_e, g) => g.dy < -60,
-      onPanResponderRelease: () => setDoor('half'),
+      onPanResponderRelease: () => {
+        setHalfFrom('open');
+        setDoor('half');
+      },
     })
   ).current;
 

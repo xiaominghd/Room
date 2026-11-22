@@ -323,6 +323,11 @@ async function main() {
     const line = (b && b.line ? String(b.line) : '').trim();
     if (!line) return fail(res, 422, 'empty_line', '说点什么再关');
     if (D.len(line) > 24) return fail(res, 422, 'line_too_long', '最多 24 字');
+    // 已经关着：幂等返回，不再插第二条
+    const already = (await repo.openDoors(user.roomId)).find((x) => x.byUser === user.id);
+    if (already) {
+      return json(res, 200, { door: { by: user.id, line: already.line }, alreadyClosed: true });
+    }
     const d = await repo.closeDoor(user.roomId, user.id, line);
     broadcast(user.roomId, { type: 'door', state: 'closed', by: user.id, line }, { except: user.id, skipClosed: false });
     return json(res, 201, { door: { by: user.id, line: d.line } });
@@ -330,8 +335,11 @@ async function main() {
 
   on('POST', '/v1/door/knock', guard(async (req, res, { user }) => {
     const b = await body(req);
+    // 门没关就不需要开门，别凭空造卡
+    const closed = (await repo.openDoors(user.roomId)).find((x) => x.byUser === user.id);
+    if (!closed) return fail(res, 409, 'door_not_closed', '门是开着的');
     const card = (b && b.card ? String(b.card) : '').trim();
-    if (!card) return fail(res, 422, 'no_card', '开门要先写一张卡');
+    if (!card) return fail(res, 422, 'no_card', '先写一句');
     if (D.len(card) > 80) return fail(res, 422, 'card_too_long', '卡片最多 80 字');
 
     const today = D.todayIn(TZ);
