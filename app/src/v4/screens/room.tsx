@@ -175,7 +175,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
 
   return (
     <KeyboardAvoidingView
-      style={[st.page, { paddingBottom: kbPad + (kbPad ? 14 : 0) }]}
+      style={[st.page, { paddingBottom: kbPad }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <StatusBar barStyle={door === 'closed' ? 'light-content' : 'dark-content'} />
@@ -254,7 +254,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
 
       {/* 刚开门：AI 问一句 + 写卡（≤80 字）+ 递出去；这时看不到任何消息 */}
       {opened ? (
-        <View style={[st.openedLayer, { paddingBottom: kbPad }]}>
+        <View style={st.openedLayer}>
           <View style={st.aiChip}>
             <Text style={st.aiTag}>AI</Text>
             <Text style={st.aiTx}>这一天快结束了，有什么想跟 TA 说的？</Text>
@@ -301,7 +301,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       {door === 'half' ? (
         <View style={st.halfLayer}>
           <Pressable style={{ flex: 1 }} onPress={() => { setLine(''); setDoor(halfFrom); }} />
-          <View style={[st.halfSheet, { paddingBottom: 26 + kbPad + (kbPad ? 14 : 0) }]}>
+          <View style={[st.halfSheet, { paddingBottom: 20 }]}>
             <TextInput
               style={st.halfInput}
               value={line}
