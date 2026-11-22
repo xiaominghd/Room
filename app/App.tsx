@@ -1,4 +1,4 @@
-﻿// 房间 · App 入口
+// 房间 · App 入口
 // 24 个页面全都在（形态照 demo），里面先用假数据；聊天/登录/关门已经接真接口。
 import React, { useState } from 'react';
 import { SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
@@ -95,14 +95,6 @@ function Shell() {
   );
 }
 
-function Tab({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Text onPress={onPress} style={[st.tab, active && st.tabOn]}>
-      {label}
-    </Text>
-  );
-}
-
 export default function App() {
   return (
     <SafeAreaView style={st.root}>
@@ -116,15 +108,4 @@ export default function App() {
 
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.bg },
-  tabbar: {
-    height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    borderTopWidth: 1,
-    borderTopColor: C.line2,
-    backgroundColor: C.bg,
-  },
-  tab: { fontSize: 13, color: C.ink3 },
-  tabOn: { color: C.ink, fontWeight: '600' },
 });
