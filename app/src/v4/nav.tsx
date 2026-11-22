@@ -1,4 +1,4 @@
-// 极简导航：一个栈 + 一层弹层。够用就好，不引第三方路由。
+﻿// 极简导航：一个栈 + 一层弹层。够用就好，不引第三方路由。
 import React, { createContext, useContext, useMemo, useState } from 'react';
 
 export type Route =
@@ -40,7 +40,7 @@ export type SheetName =
 
 type Nav = {
   route: Route;
-  go: (r: Route) => void;
+  go: (r: Route, day?: string) => void;
   back: () => void;
   canBack: boolean;
   sheet: SheetName | null;
@@ -66,8 +66,9 @@ export function NavProvider({ children, initial = 'launch' }: { children: React.
     };
     return {
       route: stack[stack.length - 1],
-      go: (r) => {
+      go: (r, d) => {
         setSheet(null);
+        if (d) setDayKey(d);
         setStack((s) => [...s, r]);
       },
       back: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),

@@ -1,4 +1,4 @@
-// 设计组件：只放「形状」，不放业务。
+﻿// 设计组件：只放「形状」，不放业务。
 // 数值全部来自 demo/styles.css，和网页版一致。
 import React, { useEffect, useState } from 'react';
 import {
@@ -239,8 +239,8 @@ const st = StyleSheet.create({
   topTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '600', color: C.ink },
   title: { fontSize: 26, fontWeight: '600', color: C.ink, letterSpacing: 0.5 },
   sub: { marginTop: 6, fontSize: 14, color: C.ink2 },
-  note: { fontSize: 12, lineHeight: 19, color: C.ink3, marginTop: 10 },
-  group: { marginTop: 22, marginBottom: 8, fontSize: 12, color: C.ink3, letterSpacing: 0.5 },
+  note: { fontSize: 11.5, lineHeight: 20, color: C.ink3, marginTop: 14 },
+  group: { marginTop: 22, marginBottom: 8, fontSize: 10.5, color: C.ink3, letterSpacing: 1.05 },
   muted: { marginTop: 18, fontSize: 12, color: C.ink3 },
   btn: {
     height: 48,
@@ -250,15 +250,13 @@ const st = StyleSheet.create({
     paddingHorizontal: 22,
     flexGrow: 1,
   },
-  btnTx: { color: C.white, fontSize: 15, fontWeight: '500' },
-  btnRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
-  link: { color: C.rust, fontSize: 14 },
+  btnTx: { color: C.bg, fontSize: 15, fontWeight: '600' },
+  btnRow: { flexDirection: 'row', gap: 10 },
+  link: { color: C.ink2, fontSize: 14 },
   field: {
     height: 50,
     borderRadius: R.md,
-    borderWidth: 1,
-    borderColor: C.line,
-    backgroundColor: C.card,
+    backgroundColor: C.soft,
     paddingHorizontal: 14,
     fontSize: 16,
     color: C.ink,
@@ -280,8 +278,8 @@ const st = StyleSheet.create({
     justifyContent: 'space-between',
   },
   rowLine: { borderBottomWidth: 1, borderBottomColor: C.line2 },
-  rowLabel: { fontSize: 15, color: C.ink },
-  rowVal: { fontSize: 14, color: C.ink2, marginRight: 4 },
+  rowLabel: { fontSize: 14.5, color: C.ink },
+  rowVal: { fontSize: 13, color: C.ink2, marginRight: 4 },
   chev: { fontSize: 18, color: C.ink3, marginLeft: 2 },
   chip: {
     paddingHorizontal: 14,
@@ -295,16 +293,22 @@ const st = StyleSheet.create({
   chipOn: { backgroundColor: C.ink, borderColor: C.ink },
   chipTx: { fontSize: 13, color: C.ink2 },
   chipTxOn: { color: C.white },
-  backdrop: { flex: 1, backgroundColor: 'rgba(20,17,12,0.42)', justifyContent: 'flex-end' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(21,17,13,0.42)', justifyContent: 'center', alignItems: 'center' },
   sheet: {
-    backgroundColor: C.bg,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    padding: 22,
-    paddingBottom: 34,
+    width: '84%',
+    backgroundColor: C.card,
+    borderRadius: 22,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 18,
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 8,
   },
-  sheetTitle: { fontSize: 18, fontWeight: '600', color: C.ink, marginBottom: 8 },
-  sheetTx: { fontSize: 14, lineHeight: 21, color: C.ink2 },
+  sheetTitle: { fontSize: 17, fontWeight: '600', color: C.ink, marginBottom: 14 },
+  sheetTx: { fontSize: 14, lineHeight: 21, color: C.ink, marginBottom: 18 },
   toast: {
     position: 'absolute',
     left: 24,

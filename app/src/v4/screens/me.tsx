@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { Btn, CardList, Field, GroupLabel, Muted, Note, Pad, Page, Row, Sub, Title, TopBar } from '../ui';
 import { C } from '../theme';
@@ -14,10 +14,25 @@ export function Me({ onLogout }: { onLogout: () => void }) {
       <TopBar title="我的" onBack={nav.back} />
       <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
         <Pad>
-          <Pressable onPress={() => nav.go('profile')} style={{ paddingVertical: 6 }}>
-            <Text style={{ fontSize: 20, color: C.ink }}>
-              {ME.name} <Text style={{ color: C.ink2, fontSize: 14 }}>和 {THEM.name} 在「{ROOM.name}」</Text>
-            </Text>
+          <Pressable
+            onPress={() => nav.go('profile')}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              backgroundColor: C.card,
+              borderWidth: 1,
+              borderColor: C.line,
+              borderRadius: 18,
+              padding: 16,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 16, fontWeight: '600', color: C.ink }}>{ME.name}</Text>
+              <Text style={{ marginTop: 4, fontSize: 11.5, color: C.ink3 }}>
+                和 {THEM.name} 在「{ROOM.name}」
+              </Text>
+            </View>
+            <Text style={{ fontSize: 18, color: C.ink3 }}>›</Text>
           </Pressable>
 
           <GroupLabel>账号</GroupLabel>
@@ -41,9 +56,7 @@ export function Me({ onLogout }: { onLogout: () => void }) {
             <Btn kind="link" label="反馈" onPress={() => nav.go('feedback')} />
           </View>
 
-          <View style={{ marginTop: 26 }}>
-            <Btn label="退出登录" kind="ghost" onPress={() => nav.open('logout-confirm')} wide />
-          </View>
+
         </Pad>
       </ScrollView>
     </Page>
@@ -83,11 +96,20 @@ export function AccountSecurity({ onLogout }: { onLogout: () => void }) {
           <Row label="换手机号" onPress={() => nav.go('phone-change')} />
           <Row label="退出登录" onPress={() => nav.open('logout-confirm')} last />
         </CardList>
-        <View style={{ marginTop: 22 }}>
-          <Pressable onPress={() => nav.go('account-delete')}>
-            <Text style={{ fontSize: 15, color: C.rust, paddingVertical: 12 }}>注销账号</Text>
-          </Pressable>
-        </View>
+        <Pressable
+          onPress={() => nav.go('account-delete')}
+          style={{
+            marginTop: 18,
+            backgroundColor: C.card,
+            borderWidth: 1,
+            borderColor: C.line,
+            borderRadius: 14,
+            paddingVertical: 15,
+            alignItems: 'center',
+          }}
+        >
+          <Text style={{ fontSize: 14.5, color: C.rust }}>注销账号</Text>
+        </Pressable>
       </Pad>
     </Page>
   );
@@ -190,14 +212,13 @@ export function AccountDelete() {
 export function Notifications() {
   const nav = useNav();
   const [a, setA] = useState(true);
-  const [b, setB] = useState(true);
+  const [b, setB] = useState(false);
   const [c, setC] = useState(false);
   return (
     <Page>
       <TopBar title="通知" onBack={nav.back} />
       <Pad>
         <Note>只推新消息</Note>
-        <GroupLabel>通知</GroupLabel>
         <CardList>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10 }}>
             <Text style={{ fontSize: 15, color: C.ink }}>新消息通知</Text>
@@ -208,7 +229,6 @@ export function Notifications() {
             <Switch value={b} onValueChange={setB} />
           </View>
         </CardList>
-        <GroupLabel>今晚不提醒</GroupLabel>
         <CardList>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 10 }}>
             <Text style={{ fontSize: 15, color: C.ink }}>今晚不提醒</Text>

@@ -1,9 +1,10 @@
-// 九个弹层，一次写全。内容、按钮、顺序都和 demo 一致。
+﻿// 九个弹层，一次写全。内容、按钮、顺序都和 demo 一致。
 import React from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { Btn, BtnRow, Sheet, SheetTitle, SheetTx } from './ui';
 import { C, R } from './theme';
 import { useNav } from './nav';
+import { DAYS } from './data';
 
 export function Sheets({ onLogout }: { onLogout: () => void }) {
   const nav = useNav();
@@ -17,7 +18,10 @@ export function Sheets({ onLogout }: { onLogout: () => void }) {
           <Btn label="再想想" kind="ghost" onPress={nav.close} />
           <Btn
             label="留"
+            kind="rust"
             onPress={() => {
+              const d = DAYS.find((x) => x.key === nav.day) || DAYS[0];
+              d.keeps.me = true;
               nav.close();
               nav.say('留住了');
             }}
@@ -33,8 +37,10 @@ export function Sheets({ onLogout }: { onLogout: () => void }) {
             label="取消留"
             kind="rust"
             onPress={() => {
+              const d = DAYS.find((x) => x.key === nav.day) || DAYS[0];
+              d.keeps.me = false;
               nav.close();
-              nav.say('取消了');
+              nav.say(d.keeps.them ? '你取消了，对方还留着' : '取消了');
             }}
           />
         </BtnRow>
@@ -137,14 +143,21 @@ export function Sheets({ onLogout }: { onLogout: () => void }) {
         </Pressable>
       </Sheet>
 
-      <Sheet visible={s === 'image-viewer'} onClose={nav.close}>
-        <View style={{ height: 220, borderRadius: R.md, backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: C.ink3, fontSize: 12 }}>图（还没接图片上传）</Text>
+      <Modal visible={s === 'image-viewer'} transparent animationType="fade" onRequestClose={nav.close}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(21,17,13,0.82)', alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: '88%', height: '62%', borderRadius: 16, backgroundColor: C.soft }} />
+          <Text style={{ marginTop: 16, fontSize: 12, color: 'rgba(251,248,243,0.75)' }}>10 月 16 日 · 6 张照片</Text>
+          <Pressable
+            onPress={() => nav.say('留住了')}
+            style={{ marginTop: 18, paddingHorizontal: 20, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(251,248,243,0.5)' }}
+          >
+            <Text style={{ color: C.bg, fontSize: 14 }}>留</Text>
+          </Pressable>
+          <Pressable onPress={nav.close} style={{ position: 'absolute', top: 54, right: 22 }} hitSlop={12}>
+            <Text style={{ color: C.bg, fontSize: 30, lineHeight: 32 }}>×</Text>
+          </Pressable>
         </View>
-        <BtnRow>
-          <Btn label="留" kind="ghost" onPress={() => { nav.close(); nav.say('留住了'); }} />
-        </BtnRow>
-      </Sheet>
+      </Modal>
 
       <Sheet visible={s === 'leave-room'} onClose={nav.close}>
         <SheetTitle>离开</SheetTitle>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Btn, CardList, Chip, Field, GroupLabel, Muted, Note, Pad, Page, Row, Sub, Title, TopBar } from '../ui';
 import { C } from '../theme';
@@ -49,11 +49,14 @@ export function HowItWorks() {
       <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 40 }}>
         {HOW_IT_WORKS.map((h) => (
           <View key={h.k} style={{ marginBottom: 20 }}>
-            <Text style={{ fontSize: 12, color: C.rust, letterSpacing: 1 }}>{h.k}</Text>
-            <Text style={{ marginTop: 6, fontSize: 15, lineHeight: 24, color: C.ink }}>{h.v}</Text>
+            <Text style={{ fontSize: 13, fontWeight: '600', color: C.ink, letterSpacing: 0.5 }}>{h.k}</Text>
+            <Text style={{ marginTop: 6, fontSize: 13.5, lineHeight: 25, color: C.ink2 }}>{h.v}</Text>
           </View>
         ))}
-        <Muted>暂时不能关掉。</Muted>
+        <View style={{ marginBottom: 20 }}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: C.ink, letterSpacing: 0.5 }}>关掉</Text>
+          <Text style={{ marginTop: 6, fontSize: 13.5, lineHeight: 25, color: C.ink3 }}>暂时不能关掉。</Text>
+        </View>
       </ScrollView>
     </Page>
   );
@@ -129,7 +132,7 @@ export function RoomInfo() {
         <Btn label="保存名字" kind="ghost" wide onPress={() => nav.say('已保存')} />
 
         <GroupLabel>房间码</GroupLabel>
-        <Text style={{ fontSize: 30, letterSpacing: 6, color: C.ink, marginVertical: 8 }}>{ROOM.code}</Text>
+        <Text style={{ fontSize: 30, letterSpacing: 6, color: C.ink, marginVertical: 8, textAlign: 'center', fontVariant: ['tabular-nums'] }}>{ROOM.code}</Text>
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
           <Btn label="换一个码" kind="ghost" onPress={() => nav.say('这一版还不能换')} />
           <Btn label="分享" onPress={() => nav.say('这一版还不能分享')} />
