@@ -38,6 +38,7 @@
 | [docs/STATE.md](docs/STATE.md) | 进度与待办 |
 | [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) | 后端环境搭建（Docker + Postgres，可交给别人执行） |
 | [server/api/README.md](server/api/README.md) | API 骨架：16 个接口、零依赖启动、11 项测试 |
+| [docs/VERIFY.md](docs/VERIFY.md) | **怎么检验后端对不对**：一条命令跑 21 天故事 + 五个办法 |
 | [docs/AGREEMENTS.md](docs/AGREEMENTS.md) | 工作约定 |
 
 ## 自测

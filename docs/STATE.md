@@ -33,6 +33,7 @@
 | [TIMELINE.md](TIMELINE.md) | **时间线走查**：第 0–40 天，逐天看你看到什么 |
 | [FIRST-RUN.md](FIRST-RUN.md) | **第一次使用**：下载到「我们两个都在」，前 5 分钟 |
 | [ENVIRONMENT.md](ENVIRONMENT.md) | **后端环境**：Docker + Postgres，从零到验收（给别人执行） |
+| [VERIFY.md](VERIFY.md) | **怎么验证**：一条命令跑 21 天故事、负向清单、直查数据 |
 | [STATE.md](STATE.md) | 本页 |
 | `../README.md` | 仓库首页：项目是什么、怎么看 demo |
 | `../HANDOFF.md` | v2 时代的设计交接（令牌/坐标可用，**产品规格已废**） |
