@@ -1,0 +1,402 @@
+=== launch (5)
+    -: 9:41
+  launch: 房间 两个人，一间房 正在检查
+    wordmark: 房间
+    slogan: 两个人，一间房
+    launch-status: 正在检查
+=== login (9)
+    -: 9:41
+  pad: 登录 登录 没有账号，注册 忘记密码
+    title: 登录
+    field: 手机号
+    field: 密码
+    btn: 登录
+    links: 没有账号，注册 忘记密码
+      link: 没有账号，注册
+      link: 忘记密码
+=== register (13)
+    -: 9:41
+  pad: 注册 我已阅读并同意 用户协议 和 隐私政策 注册 已有账号，去登录
+    title: 注册
+    field: 手机号
+    field: 密码（至少 8 位）
+    field: 再次输入密码
+    agree: 我已阅读并同意 用户协议 和 隐私政策
+      -: 我已阅读并同意 用户协议 和 隐私政策
+        -: 用户协议
+        -: 隐私政策
+    btn: 注册
+    center: 已有账号，去登录
+      link: 已有账号，去登录
+=== invite (7)
+    -: 9:41
+  pad: 周末的岛 阿澄 给你留的房间 进入 码没带过来？重新打开链接
+    title: 周末的岛
+    sub2: 阿澄 给你留的房间
+    btn: 进入
+    center: 码没带过来？重新打开链接
+      link: 码没带过来？重新打开链接
+=== invite-h5 (5)
+    -: 9:41
+  launch: 有人给你留了一个房间 去下载 已装，打开
+    h5-title: 有人给你留了一个房间
+    btn: 去下载
+    btn: 已装，打开
+=== room (28)
+    -: 9:41
+  topbar: 我们的房间
+    room-title: 我们的房间
+  strip: 对方关着门 今晚想自己待一会儿，明早再聊 你的消息会在对方开门时出现
+    strip-t: 对方关着门
+    strip-q: 今晚想自己待一会儿，明早再聊
+    strip-h: 你的消息会在对方开门时出现
+  newmsg: 新消息
+  quote-bar: 晚上吃什么？我回来路上可以带点菜 ×
+    quote-tx: 晚上吃什么？我回来路上可以带点菜
+    quote-x: ×
+  ai-chip: AI 这一天快结束了，有什么想跟 TA 说的？
+    ai-tag: AI
+    -: 这一天快结束了，有什么想跟 TA 说的？
+      input: 说点什么
+  composer: 递出去
+    send-text: 递出去
+  composer: 说一句，门就开
+    closed-line: 说一句，门就开
+  half-layer: 算了 关
+    half-sheet: 算了 关
+      half-line: 关门之前，说点什么吧
+      half-btns: 算了 关
+        btn: 算了
+        btn: 关
+  closed-layer: 今晚想自己待一会儿，明早再聊 门口有一张卡片
+    closed-quote: 今晚想自己待一会儿，明早再聊
+    door-card-line: 门口有一张卡片
+=== album (16)
+    -: 9:41
+  topbar: 相册
+    page-title: 相册
+  album-body: ‹ 2025 年 10 月 › 一 二 三 四 五 六 日
+    album-head: ‹ 2025 年 10 月 ›
+      month-nav: ‹
+      month: 2025 年 10 月
+      month-nav: ›
+    week: 一 二 三 四 五 六 日
+      -: 一
+      -: 二
+      -: 三
+      -: 四
+      -: 五
+      -: 六
+      -: 日
+=== day-card (3)
+    -: 9:41
+  topbar: 10 月 17 日
+    page-title: 10 月 17 日
+=== day-originals (17)
+    -: 9:41
+  topbar: 10 月 17 日
+    page-title: 10 月 17 日
+  feed: 晚上吃什么？我回来路上可以带点菜 20:48 都行，冰箱里有昨天的排骨 20:52 0:12 20:55 周末去试试新开的店吧，听说要提前订
+    m: 晚上吃什么？我回来路上可以带点菜 20:48
+      bubble: 晚上吃什么？我回来路上可以带点菜
+      meta: 20:48
+    m: 都行，冰箱里有昨天的排骨 20:52
+      bubble: 都行，冰箱里有昨天的排骨
+      meta: 20:52
+    m: 0:12 20:55
+      bubble: 0:12
+        -: 0:12
+      meta: 20:55
+    m: 周末去试试新开的店吧，听说要提前订位 21:02
+      bubble: 周末去试试新开的店吧，听说要提前订位
+      meta: 21:02
+=== me (29)
+    -: 9:41
+  topbar: 我的
+    page-title: 我的
+  pad: 小满 和 阿澄 在「我们的房间」 账号 账号与安全 通知 房间 房间信息 导出 这个房间怎么运转 离开 隐私政策 用户协议 v1.0.0 反
+    profile-card: 小满 和 阿澄 在「我们的房间」
+      -: 小满 和 阿澄 在「我们的房间」
+        -: 小满
+        -: 和 阿澄 在「我们的房间」
+    group-label: 账号
+    card-list: 账号与安全 通知
+      row: 账号与安全
+        -: 账号与安全
+      row: 通知
+        -: 通知
+    group-label: 房间
+    card-list: 房间信息 导出 这个房间怎么运转 离开
+      row: 房间信息
+        -: 房间信息
+      row: 导出
+        -: 导出
+      row: 这个房间怎么运转
+        -: 这个房间怎么运转
+      row: 离开
+        -: 离开
+    foot-links: 隐私政策 用户协议 v1.0.0 反馈
+      link: 隐私政策
+      link: 用户协议
+      -: v1.0.0
+      link: 反馈
+=== profile (17)
+    -: 9:41
+  topbar: 个人资料
+    page-title: 个人资料
+  pad: 用户名 小满 手机号 138****8000 房间 阿澄 · 我们的房间 加入时间 2025 年 9 月 12 日
+    card-list: 用户名 小满 手机号 138****8000 房间 阿澄 · 我们的房间 加入时间 2025 年 9 月 12 日
+      row: 用户名 小满
+        -: 用户名
+        val: 小满
+      row: 手机号 138****8000
+        -: 手机号
+        val: 138****8000
+      row: 房间 阿澄 · 我们的房间
+        -: 房间
+        val: 阿澄 · 我们的房间
+      row: 加入时间 2025 年 9 月 12 日
+        -: 加入时间
+        val: 2025 年 9 月 12 日
+=== account-security (16)
+    -: 9:41
+  topbar: 账号与安全
+    page-title: 账号与安全
+  pad: 手机号 138****8000 修改密码 换手机号 退出登录 注销账号
+    card-list: 手机号 138****8000 修改密码 换手机号 退出登录
+      row: 手机号 138****8000
+        -: 手机号
+        val: 138****8000
+      row: 修改密码
+        -: 修改密码
+      row: 换手机号
+        -: 换手机号
+      row: 退出登录
+        -: 退出登录
+    row: 注销账号
+      -: 注销账号
+=== forgot-password (10)
+    -: 9:41
+  topbar: 找回密码
+    page-title: 找回密码
+  pad: 没有自助找回。用注册手机号发短信给这个号码——只认这个号。 138 0013 8000 内容写「找回密码」 人工核对后回一个临时密码：8 位
+    note: 没有自助找回。用注册手机号发短信给这个号码——只认这个号。
+    phone-big: 138 0013 8000
+    note: 内容写「找回密码」
+    note: 人工核对后回一个临时密码：8 位，24 小时，用一次；登录后要改。
+    note: 不是实时，通常 24 小时内。
+    btn: 回登录
+=== change-password (9)
+    -: 9:41
+  topbar: 修改密码
+    page-title: 修改密码
+  pad: 提交 忘记当前密码
+    field: 当前密码
+    field: 新密码（至少 8 位）
+    btn: 提交
+    center: 忘记当前密码
+      link: 忘记当前密码
+=== phone-change (10)
+    -: 9:41
+  topbar: 换手机号
+    page-title: 换手机号
+  pad: 没有短信验证，无法验证新号归属 换号后，旧号可以再注册 提交
+    field: 新手机号
+    field: 再次输入新手机号
+    field: 密码
+    note: 没有短信验证，无法验证新号归属
+    note: 换号后，旧号可以再注册
+    btn: 提交
+=== account-delete (14)
+    -: 9:41
+  topbar: 注销账号
+    page-title: 注销账号
+  pad: 1 共同相册会变成只读，留给你 2 7 天内登录就撤销 注销
+    steps: 1 共同相册会变成只读，留给你 2 7 天内登录就撤销
+      step: 1 共同相册会变成只读，留给你
+        -: 1
+        -: 共同相册会变成只读，留给你
+      step: 2 7 天内登录就撤销
+        -: 2
+        -: 7 天内登录就撤销
+    field: 密码
+    field: 输入「注销」确认
+    btn: 注销
+=== notifications (14)
+    -: 9:41
+  topbar: 通知
+    page-title: 通知
+  pad: 只推新消息 新消息通知 锁屏显示内容 今晚不提醒 到明天 8:00，只是不响，消息照常进
+    note: 只推新消息
+    card-list: 新消息通知 锁屏显示内容
+      row: 新消息通知
+        -: 新消息通知
+      row: 锁屏显示内容
+        -: 锁屏显示内容
+    card-list: 今晚不提醒
+      row: 今晚不提醒
+        -: 今晚不提醒
+    note: 到明天 8:00，只是不响，消息照常进
+=== export (18)
+    -: 9:41
+  topbar: 导出
+    page-title: 导出
+  pad: 范围 全部 近 30 天 近 7 天 PDF 纪念册 纯文本 已生成，对方已收到提示 生成导出文件
+    group-label: 范围
+    chips: 全部 近 30 天 近 7 天
+      chip: 全部
+      chip: 近 30 天
+      chip: 近 7 天
+    card-list: PDF 纪念册 纯文本
+      row: PDF 纪念册
+        -: PDF 纪念册
+          -: PDF 纪念册
+      row: 纯文本
+        -: 纯文本
+          -: 纯文本
+    note: 已生成，对方已收到提示
+    btn: 生成导出文件
+=== how-it-works (12)
+    -: 9:41
+  topbar: 这个房间怎么运转
+    page-title: 这个房间怎么运转
+  pad: 记忆 第二天成卡；第 7、14 天各压一次；第 21 天定型，原文同时消失。 AI 读原文和上一版卡；关门时读你写的那句。不留存，不训练。 
+    -: 记忆
+    -: 第二天成卡；第 7、14 天各压一次；第 21 天定型，原文同时消失。
+    -: AI
+    -: 读原文和上一版卡；关门时读你写的那句。不留存，不训练。
+    -: 停
+    -: 关门真的收不到消息；想再开，要先写一张卡递出去。
+    -: 关掉
+    muted: 暂时不能关掉。
+=== privacy (10)
+    -: 9:41
+  topbar: 隐私政策
+    page-title: 隐私政策
+  pad: 手机号是唯一编号，密码只存哈希，不存证件与真名。 消息原文留 21 天，到期从服务器删除；留过的照片与卡永久保留。 AI 第 1 天读原文生
+    -: 手机号是唯一编号，密码只存哈希，不存证件与真名。
+    -: 消息原文留 21 天，到期从服务器删除；留过的照片与卡永久保留。
+    -: AI 第 1 天读原文生成卡，之后读上一版卡压缩；开门时读关门期间的上下文；不留存、不用于训练。
+    -: 忘记密码只能人工重置：用注册手机号发短信给运营者。
+    -: 日志不记消息内容、不记手机号、不记密码。
+    muted: 版本 1.0 生效日期 2025-09-01
+=== terms (8)
+    -: 9:41
+  topbar: 用户协议
+    page-title: 用户协议
+  pad: 这个房间只有两个人。房间码谁拿到谁就能进，满两个人后失效。 房间里的内容属于你们两个人；相册是共同的，任何一方都不能单方删除。 不要用这个房
+    -: 这个房间只有两个人。房间码谁拿到谁就能进，满两个人后失效。
+    -: 房间里的内容属于你们两个人；相册是共同的，任何一方都不能单方删除。
+    -: 不要用这个房间做违法的事。
+    muted: 版本 1.0 生效日期 2025-09-01
+=== feedback (12)
+    -: 9:41
+  topbar: 反馈
+    page-title: 反馈
+  pad: 不提供在线客服与工单 邮箱 hi@room.example 运营者手机号 138 0013 8000
+    note: 不提供在线客服与工单
+    card-list: 邮箱 hi@room.example 运营者手机号 138 0013 8000
+      row: 邮箱 hi@room.example
+        -: 邮箱
+        val: hi@room.example
+      row: 运营者手机号 138 0013 8000
+        -: 运营者手机号
+        val: 138 0013 8000
+=== live (27)
+    -: 9:41
+  topbar: 连真后端
+    page-title: 连真后端
+  pad: 登录 注册 还没连上 房间 — 房间码 — （还没有消息） 发送 关门 带卡开门 刷新消息
+      field: 手机号
+      field: 密码
+    field: 房间码（从邀请来才填）
+    btn-row: 登录 注册
+      btn: 登录
+      btn: 注册
+    note: 还没连上
+    row: 房间 —
+      -: 房间
+      val: —
+    row: 房间码 —
+      -: 房间码
+      val: —
+    lv-feed: （还没有消息）
+    btn-row: 发送
+      field: 说点什么
+      btn: 发送
+    btn-row: 关门 带卡开门
+      field: 关门那句
+      btn: 关门
+      btn: 带卡开门
+    btn-row: 刷新消息
+      btn: 刷新消息
+=== room-info (12)
+    -: 9:41
+  topbar: 房间信息
+    page-title: 房间信息
+  pad: 房间名 保存名字 房间码 7K2M9X 换一个码 分享
+    group-label: 房间名
+    field: 我们的房间
+    btn: 保存名字
+    group-label: 房间码
+    code-big: 7K2M9X
+    btn-row: 换一个码 分享
+      btn: 换一个码
+      btn: 分享
+
+=== SHEET leave-room
+  sheet-card: 离开 功能待开发 返回
+    -: 离开
+    sheet-tx: 功能待开发
+    btn-row: 返回
+      btn: 返回
+=== SHEET keep-day
+  sheet-card: 留这一天 再想想 留
+    -: 留这一天
+    btn-row: 再想想 留
+      btn: 再想想
+      btn: 留
+=== SHEET unkeep-day
+  sheet-card: 取消留这一天 再想想 取消留
+    -: 取消留这一天
+    btn-row: 再想想 取消留
+      btn: 再想想
+      btn: 取消留
+=== SHEET delete-mark
+  sheet-card: 删掉这句？ 只删你自己标的这条。 取消 删除
+    -: 删掉这句？
+    sheet-tx: 只删你自己标的这条。
+    btn-row: 取消 删除
+      btn: 取消
+      btn: 删除
+=== SHEET rename
+  sheet-card: 改名 小满 取消 保存
+    left: 改名
+    field: 小满
+    btn-row: 取消 保存
+      btn: 取消
+      btn: 保存
+=== SHEET logout-confirm
+  sheet-card: 退出登录 重新登录会回到这间房。 取消 退出
+    -: 退出登录
+    sheet-tx: 重新登录会回到这间房。
+    btn-row: 取消 退出
+      btn: 取消
+      btn: 退出
+=== SHEET notify-ask
+  sheet-card: 开通知？ 有人说话时，告诉你。别的不会推。 先不用 允许
+    ask-title: 开通知？
+    ask-tx: 有人说话时，告诉你。别的不会推。
+    btn-row: 先不用 允许
+      btn: 先不用
+      btn: 允许
+=== SHEET actions
+  sheet-card: 引用并回复 特别记忆 取消
+    menu-row: 引用并回复
+    menu-row: 特别记忆
+    menu-row: 取消
+=== SHEET image-viewer
+  viewer: 留 ×
+    viewer-bar: 留
+      viewer-act: 留
+    viewer-x: ×
