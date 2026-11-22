@@ -1,4 +1,4 @@
-﻿// Postgres 实现：语句和 server/schema.sql 对得上。
+// Postgres 实现：语句和 server/schema.sql 对得上。
 // 需要 `npm i pg`；没有装也能启动（打不开就报一句清楚的话）。
 const q = (text, values) => ({ text, values });
 
@@ -129,6 +129,15 @@ export async function createPgRepo(connectionString) {
          order by seq asc limit $3`, [rid, afterSeq, limit]
       );
     },
+    async markCardsDelivered(rid, uid) {
+      // 卡被取走后让出 messages_door 唯一索引，否则第二次开门永远 500
+      await pool.query(
+        "update messages set card_delivered_at = now() where room_id=$1 and sender_id=$2 and kind='card' and card_delivered_at is null",
+        [rid, uid]
+      );
+      return true;
+    },
+
     async findMessage(id) {
       return one(`select id, seq, sender_id as "senderId", recalled_at as "recalledAt" from messages where id=$1`, [id]);
     },

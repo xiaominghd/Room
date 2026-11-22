@@ -34,6 +34,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [closedLine, setClosedLine] = useState('');
   const [doorCard, setDoorCard] = useState(false);
   const [busyDoor, setBusyDoor] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [roomName, setRoomName] = useState('我们的房间');
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const listRef = useRef<FlatList<Row>>(null);
@@ -49,12 +50,18 @@ export function Room({ me }: { me: { id: string; name: string } }) {
 
   const refresh = useCallback(async () => {
     try {
-      const feed = await api.feed(0);
-      if (feed.door === 'closed') {
-        setDoor('closed');
-        return;
+      // 翻页到底：服务端一次最多 200 条，超过就按水位继续拉，别静默丢
+      let after = 0;
+      for (let i = 0; i < 50; i += 1) {
+        const feed = await api.feed(after);
+        if (feed.door === 'closed') {
+          setDoor('closed');
+          return;
+        }
+        merge(feed.items);
+        after = feed.maxSeq;
+        if (!feed.hasMore) break;
       }
-      merge(feed.items);
     } catch {}
   }, [merge]);
 
@@ -141,6 +148,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       const r = await api.knock(v);
       setLine('');
       setDoor('open');
+      setOpened(false);
       setDoorCard(false);
       merge([r.message]);
       await refresh(); // 对方关门期间排队的话，这时候补回来
@@ -194,7 +202,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         ref={listRef}
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 10 }}
-        data={rows}
+        data={opened ? [] : rows}
         keyExtractor={(r) => String(r.seq)}
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
         renderItem={({ item }) => {
@@ -242,6 +250,30 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         </View>
       ) : null}
 
+      {/* 刚开门：AI 问一句 + 写卡（≤80 字）+ 递出去；这时看不到任何消息 */}
+      {opened ? (
+        <View style={st.openedLayer}>
+          <View style={st.aiChip}>
+            <Text style={st.aiTag}>AI</Text>
+            <Text style={st.aiTx}>这一天快结束了，有什么想跟 TA 说的？</Text>
+          </View>
+          <View style={st.cardComposer}>
+            <TextInput
+              style={st.cardInput}
+              value={line}
+              onChangeText={setLine}
+              placeholder="写一句，门就开"
+              placeholderTextColor={C.ink3}
+              multiline
+              maxLength={80}
+              autoFocus
+            />
+            <Pressable style={st.sendBtn} onPress={doKnock} disabled={busyDoor}>
+              <Text style={st.sendTx}>递出去</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       {/* 门关着：整屏暗下来，中间是门牌那句 */}
       {door === 'closed' ? (
         <View style={st.closedLayer}>
@@ -254,7 +286,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               </Pressable>
             ) : null}
           </View>
-          <Pressable style={st.closedComposer} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}>
+          <Pressable style={st.closedComposer} onPress={() => setOpened(true)}>
             <Text style={st.closedLine}>说一句，门就开</Text>
           </Pressable>
         </View>
@@ -335,6 +367,23 @@ const st = StyleSheet.create({
   },
   sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center' },
   sendTx: { color: C.white, fontSize: 13 },
+  aiChip: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: R.md, backgroundColor: C.soft2 },
+  aiTag: { fontSize: 10, color: C.rust, marginRight: 8, letterSpacing: 1 },
+  aiTx: { flex: 1, fontSize: 12, color: C.ink2 },
+  openedLayer: { flex: 1, justifyContent: 'center', paddingHorizontal: 18 },
+  cardComposer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 14 },
+  cardInput: {
+    flex: 1,
+    minHeight: 84,
+    borderRadius: R.md,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.line,
+    padding: 14,
+    fontSize: 15,
+    color: C.ink,
+    textAlignVertical: 'top',
+  },
   closedLayer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.dark, justifyContent: 'space-between' },
   closedHandle: { alignSelf: 'center', marginTop: 62, width: 58, height: 4, borderRadius: 2, backgroundColor: 'rgba(251,248,243,0.42)' },
   closedQuoteWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },

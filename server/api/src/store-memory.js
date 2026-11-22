@@ -108,6 +108,15 @@ export function createMemoryRepo() {
         .sort((a, b) => a.seq - b.seq)
         .slice(0, limit);
     },
+    async markCardsDelivered(rid, uid) {
+      for (const m of db.messages) {
+        if (m.roomId === rid && m.senderId === uid && m.kind === 'card' && !m.cardDeliveredAt) {
+          m.cardDeliveredAt = Date.now();
+        }
+      }
+      return true;
+    },
+
     async findMessage(id) {
       return db.messages.find((m) => m.id === id) || null;
     },

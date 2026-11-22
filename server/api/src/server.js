@@ -1,4 +1,4 @@
-﻿// HTTP 服务：零依赖，路由用一张表。
+// HTTP 服务：零依赖，路由用一张表。
 // 只做骨架：注册 / 登录 / 进房 / 发消息 / 补拉 / 对齐 / 门 / 留 / 此刻。
 // 没做的：AI、推送、导出、看图取址、特别记忆（下一版补）。
 import http from 'node:http';
@@ -302,10 +302,11 @@ async function main() {
       // 关门的人收不到任何消息
       return json(res, 200, { items: [], maxSeq: after, door: 'closed' });
     }
-    const items = await repo.listMessages(user.roomId, after, 200);
+    const limit = 200;
+    const items = await repo.listMessages(user.roomId, after, limit);
     const maxSeq = items.length ? items[items.length - 1].seq : after;
     await repo.touchSeen(user.id, maxSeq);
-    return json(res, 200, { items, maxSeq });
+    return json(res, 200, { items, maxSeq, hasMore: items.length === limit });
   }));
 
   on('POST', '/v1/messages/:id/recall', guard(async (req, res, { user, params }) => {

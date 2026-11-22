@@ -59,7 +59,7 @@ export const api = {
   login: (phone: string, password: string) =>
     call<{ token: string; user: Me; room?: Room }>('POST', '/v1/auth/login', { phone, password }),
   state: () => call<{ today: string; room: Room | null; me: Me; doors: { by: string; line: string }[] }>('GET', '/v1/room/state'),
-  feed: (after: number) => call<{ items: Msg[]; maxSeq: number; door?: string }>('GET', `/v1/feed?after=${after}`),
+  feed: (after: number) => call<{ items: Msg[]; maxSeq: number; hasMore?: boolean; door?: string }>('GET', `/v1/feed?after=${after}`),
   send: (text: string, clientId: string) => call<{ message: Msg }>('POST', '/v1/messages', { text, clientId }),
   recall: (id: string | number) => call<{ ok: true }>('POST', `/v1/messages/${id}/recall`),
   closeDoor: (line: string) => call<{ door: { by: string; line: string } }>('POST', '/v1/door/close', { line }),
@@ -72,10 +72,11 @@ export const api = {
  * 返回一个关闭函数。
  */
 export function openStream(onEvent: (e: any) => void, onState: (s: 'open' | 'closed') => void): () => void {
-  const xhr = new XMLHttpRequest();
+  let xhr: XMLHttpRequest;
   let seen = 0;
   let buf = '';
   let closed = false;
+  let retry: any = null;
 
   const close = () => {
     if (closed) return;
@@ -86,11 +87,13 @@ export function openStream(onEvent: (e: any) => void, onState: (s: 'open' | 'clo
     onState('closed');
   };
 
-  try {
+  function start() {
+    xhr = new XMLHttpRequest();
     xhr.open('GET', base + '/v1/stream?token=' + encodeURIComponent(token));
     xhr.setRequestHeader('Accept', 'text/event-stream');
     xhr.onreadystatechange = () => {
       if (xhr.readyState === 3) onState('open');
+      if (xhr.readyState === 4 && !closed) retryLater();
     };
     xhr.onprogress = () => {
       const text = xhr.responseText || '';
@@ -107,12 +110,29 @@ export function openStream(onEvent: (e: any) => void, onState: (s: 'open' | 'clo
         } catch {}
       }
     };
-    xhr.onerror = close;
-    xhr.ontimeout = close;
-    xhr.send();
-  } catch {
-    onState('closed');
+    xhr.onerror = () => retryLater();
+    xhr.ontimeout = () => retryLater();
+    try {
+      xhr.send();
+    } catch {
+      retryLater();
+    }
   }
+
+  // 断线：3 秒后重连。连上之后由调用方按 hello 补拉，避免中间漏事件。
+  function retryLater() {
+    onState('closed');
+    if (closed) return;
+    if (retry) clearTimeout(retry);
+    retry = setTimeout(() => {
+      if (closed) return;
+      seen = 0;
+      buf = '';
+      start();
+    }, 3000);
+  }
+
+  start();
 
   return close;
 }
