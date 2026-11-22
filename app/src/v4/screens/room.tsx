@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { C, R } from '../theme';
+import { TOP_INSET } from '../ui';
 import { useNav } from '../nav';
 import { api, ApiError, Msg, openStream } from '../api';
 
@@ -224,7 +225,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
 }
 
 const st = StyleSheet.create({
-  page: { flex: 1, backgroundColor: C.bg, paddingTop: 44 },
+  page: { flex: 1, backgroundColor: C.bg, paddingTop: TOP_INSET },
   topbar: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18 },
   roomTitle: { fontSize: 16, fontWeight: '600', color: C.ink },
   topRight: { fontSize: 14, color: C.ink3 },

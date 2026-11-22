@@ -11,13 +11,18 @@ import {
   TextInputProps,
   View,
   ViewStyle,
+  Platform,
+  StatusBar,
 } from 'react-native';
 import { C, R, S } from './theme';
+
+// 安卓的 SafeAreaView 不躲状态栏，自己算一个；否则顶部返回键被状态栏盖住，点不到
+export const TOP_INSET = Platform.OS === 'android' ? StatusBar.currentHeight ?? 24 : 44;
 
 /* ---------------- 页面骨架 ---------------- */
 
 export function Page({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
-  return <View style={[st.page, style]}>{children}</View>;
+  return <View style={[st.page, { paddingTop: TOP_INSET }, style]}>{children}</View>;
 }
 
 export function TopBar({
