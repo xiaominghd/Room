@@ -58,24 +58,6 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
   return (
     <Page>
       <Pad style={{ paddingBottom: kbPad }}>
-        <View
-          style={{
-            width: 44,
-            height: 60,
-            borderWidth: 1.5,
-            borderColor: C.rust,
-            borderTopLeftRadius: 20,
-            borderTopRightRadius: 20,
-            borderBottomLeftRadius: 3,
-            borderBottomRightRadius: 3,
-            justifyContent: 'center',
-            alignItems: 'flex-end',
-            paddingRight: 9,
-            marginBottom: 16,
-          }}
-        >
-          <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: C.rust }} />
-        </View>
         <View style={{ height: 40 }} />
         <Title>登录</Title>
         <Field placeholder="手机号" value={phone} onChangeText={setPhone} keyboardType="number-pad" maxLength={11} />
