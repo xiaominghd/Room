@@ -33,11 +33,19 @@ const name = () => {
   return pool[Math.floor(Math.random() * pool.length)];
 };
 
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-headers': 'content-type, authorization',
+  'access-control-allow-methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
+  'access-control-max-age': '600',
+};
+
 function json(res, status, body) {
   const data = JSON.stringify(body);
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(data),
+    ...CORS,
   });
   res.end(data);
 }
@@ -309,6 +317,10 @@ async function main() {
   // ---- 路由派发 ----
   const server = http.createServer(async (req, res) => {
     try {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, CORS);
+        return res.end();
+      }
       const url = new URL(req.url, 'http://x');
       for (const r of routes) {
         if (r.method !== req.method) continue;

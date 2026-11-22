@@ -1,6 +1,6 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """清点 demo 里所有可点元素：有处理 / 目标存在 / 是否双跳。输出到文件（UTF-8）。"""
-import io, re
+import io, os, re
 from lxml import html
 
 HTML = r"D:\Work\IM\demo\index.html"
@@ -16,6 +16,11 @@ sheets = [e.get("data-overlay") for e in doc.xpath('//div[contains(@class,"sheet
 
 js_acts = set(re.findall(r"a === '([a-z0-9-]+)'", js))
 js_acts |= {m for m in re.findall(r"data-act=\"([a-z0-9-]+)\"", js)}
+# 连真后端那页的按钮是 id 直接绑的，看 live.js 里有没有这个 id
+live_ids = set()
+_live_path = os.path.join(os.path.dirname(HTML), "live.js")
+if os.path.exists(_live_path):
+    live_ids = set(re.findall(r"bind\('([A-Za-z0-9]+)'", io.open(_live_path, encoding="utf-8").read()))
 
 def text_of(el):
     return re.sub(r"\s+", " ", " ".join(el.itertext())).strip()[:26]
@@ -54,7 +59,7 @@ for el in doc.xpath("//button | //*[@data-act] | //*[@data-goto] | //*[@data-ove
 
     note = ""
     if kind == "NONE":
-        note = "!! 点了没反应"
+        note = "!! 点了没反应" if not (el.get("data-live") in live_ids) else "live.js 绑定"
     elif kind == "act" and target not in js_acts:
         note = "!! 没有处理分支"
     elif kind == "goto" and target not in pages:

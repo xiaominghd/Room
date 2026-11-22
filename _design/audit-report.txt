@@ -73,6 +73,13 @@
                    privacy          back                        
                    terms            back                        
                    feedback         back                        
+                   live             back                        
+live.js 绑定         live             NONE                        登录
+live.js 绑定         live             NONE                        注册并建房
+live.js 绑定         live             NONE                        发送
+live.js 绑定         live             NONE                        关门
+live.js 绑定         live             NONE                        带卡开门
+live.js 绑定         live             NONE                        刷新消息
                    room-info        back                        
                    room-info        act      save-name          保存名字
                    room-info        act      new-code           换一个码
@@ -124,6 +131,7 @@ how-it-works       back=1 homebar=1 内容区=1
 privacy            back=1 homebar=1 内容区=1
 terms              back=1 homebar=1 内容区=1
 feedback           back=1 homebar=1 内容区=1
+live               back=1 homebar=1 内容区=1
 room-info          back=1 homebar=1 内容区=1
 
 --- 每页入口数（来自 data-goto / 侧栏）---
@@ -149,6 +157,7 @@ how-it-works       入口 2
 privacy            入口 2
 terms              入口 2
 feedback           入口 2
+live               入口 1
 room-info          入口 3
 
 --- 弹层触发 ---
@@ -162,4 +171,4 @@ notify-ask         静态触发 1
 actions            静态触发 1
 image-viewer       静态触发 1
 
-pages=23 sheets=9
+pages=24 sheets=9

@@ -520,6 +520,48 @@
           <div class="homebar"></div>
         </section>
 
+        <!-- 连真后端（试玩） -->
+        <section class="page" data-page="live">
+          <div class="statusbar"><span>9:41</span><span class="sb-right"><i class="sb-sig"></i><i class="sb-batt"></i></span></div>
+          <header class="topbar">
+            <button class="icon-btn" data-back><svg class="ic"><use href="#i-back"/></svg></button>
+            <h1 class="page-title">连真后端</h1>
+            <span class="icon-btn ghostd"></span>
+          </header>
+          <div class="pad lv">
+            <input class="field" id="lvBase" value="http://127.0.0.1:8080" />
+            <div class="btn-row">
+              <input class="field" id="lvPhone" placeholder="手机号" style="flex:1" />
+              <input class="field" id="lvPass" type="password" placeholder="密码" style="flex:1" />
+            </div>
+            <div class="btn-row">
+              <button class="btn ghost" id="lvLogin" data-live="lvLogin">登录</button>
+              <button class="btn primary" id="lvRegister" data-live="lvRegister">注册并建房</button>
+            </div>
+            <p class="note" id="lvStatus">还没连上</p>
+
+            <div class="row"><span>房间</span><span class="val" id="lvRoom">—</span></div>
+            <div class="row"><span>房间码</span><span class="val mono" id="lvCode">—</span></div>
+
+            <div class="lv-feed" id="lvFeed">（还没有消息）</div>
+
+            <div class="btn-row">
+              <input class="field" id="lvText" placeholder="说点什么" style="flex:1" />
+              <button class="btn primary" id="lvSend" data-live="lvSend">发送</button>
+            </div>
+            <div class="btn-row">
+              <input class="field" id="lvLine" placeholder="关门那句" style="flex:1" />
+              <button class="btn ghost" id="lvClose" data-live="lvClose">关门</button>
+              <button class="btn dark" id="lvKnock" data-live="lvKnock">带卡开门</button>
+            </div>
+            <div class="btn-row">
+              <button class="btn ghost" id="lvRefresh" data-live="lvRefresh">刷新消息</button>
+              <span class="note" id="lvDoor"></span>
+            </div>
+          </div>
+          <div class="homebar"></div>
+        </section>
+
         <!-- 房间信息 -->
         <section class="page" data-page="room-info">
           <div class="statusbar"><span>9:41</span><span class="sb-right"><i class="sb-sig"></i><i class="sb-batt"></i></span></div>
@@ -625,5 +667,6 @@
 </div>
 
 <script src="app.js"></script>
+<script src="live.js"></script>
 </body>
 </html>

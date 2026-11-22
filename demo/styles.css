@@ -740,3 +740,13 @@ input.input::placeholder { color: var(--ink3); }
 }
 .ask-tx { margin: 0 0 22px; font-size: 14px; line-height: 1.7; color: var(--ink2); }
 .ask .btn-row { margin-top: 0; }
+
+/* ---------- 连真后端（试玩页） ---------- */
+.lv .field { margin-bottom: 8px; }
+.lv-feed {
+  height: 150px; overflow-y: auto; margin: 10px 0;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--soft); font-size: 13px; line-height: 1.7; color: var(--ink2);
+}
+.lv-row { display: flex; gap: 8px; }
+.lv-row b { color: var(--ink3); font-weight: 500; min-width: 26px; }
