@@ -153,8 +153,10 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       merge([r.message]);
       await refresh(); // 对方关门期间排队的话，这时候补回来
       nav.say('递出去了');
-    } catch {
-      nav.say('开门失败');
+    } catch (e) {
+      const code = (e as ApiError).code || 'unknown';
+      setOpened(true);
+      nav.say(code === 'door_not_closed' ? '门已经是开着的' : '开门失败：' + code);
     } finally {
       setBusyDoor(false);
     }
@@ -257,24 +259,24 @@ export function Room({ me }: { me: { id: string; name: string } }) {
             <Text style={st.aiTag}>AI</Text>
             <Text style={st.aiTx}>这一天快结束了，有什么想跟 TA 说的？</Text>
           </View>
-          <View style={st.cardComposer}>
-            <TextInput
-              style={st.cardInput}
-              value={line}
-              onChangeText={setLine}
-              placeholder="写一句，门就开"
-              placeholderTextColor={C.ink3}
-              multiline
-              maxLength={80}
-              autoFocus
-            />
-            <Pressable style={st.sendBtn} onPress={doKnock} disabled={busyDoor}>
-              <Text style={st.sendTx}>递出去</Text>
+          <TextInput
+            style={st.cardInput}
+            value={line}
+            onChangeText={setLine}
+            placeholder="写一句，门就开"
+            placeholderTextColor={C.ink3}
+            multiline
+            maxLength={80}
+            autoFocus
+          />
+          <View style={st.cardBtns}>
+            <Pressable onPress={() => { setLine(''); setOpened(false); }} hitSlop={10} style={st.cardBtnGhost}>
+              <Text style={st.cardBtnGhostTx}>算了</Text>
+            </Pressable>
+            <Pressable onPress={doKnock} disabled={busyDoor} style={[st.cardBtnMain, busyDoor && { opacity: 0.5 }]}>
+              <Text style={st.cardBtnMainTx}>递出去</Text>
             </Pressable>
           </View>
-          <Pressable onPress={() => { setLine(''); setOpened(false); }} hitSlop={10} style={{ alignSelf: 'center', marginTop: 16 }}>
-            <Text style={{ fontSize: 13, color: C.ink3 }}>算了</Text>
-          </Pressable>
         </View>
       ) : null}
       {/* 门关着：整屏暗下来，中间是门牌那句。（刚开门时不渲染，否则会盖住写卡界面） */}
@@ -374,10 +376,14 @@ const st = StyleSheet.create({
   aiTag: { fontSize: 10, color: C.rust, marginRight: 8, letterSpacing: 1 },
   aiTx: { flex: 1, fontSize: 12, color: C.ink2 },
   openedLayer: { flex: 1, justifyContent: 'center', paddingHorizontal: 18 },
-  cardComposer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 14 },
+  cardBtnGhost: { flex: 1, height: 46, borderRadius: 999, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
+  cardBtnGhostTx: { fontSize: 15, color: C.ink2 },
+  cardBtnMain: { flex: 1, height: 46, borderRadius: 999, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center' },
+  cardBtnMainTx: { fontSize: 15, color: C.bg, fontWeight: '600' },
+  cardBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
   cardInput: {
-    flex: 1,
-    minHeight: 84,
+    marginTop: 14,
+    minHeight: 76,
     borderRadius: R.md,
     backgroundColor: C.card,
     borderWidth: 1,

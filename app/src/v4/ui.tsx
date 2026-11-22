@@ -315,7 +315,7 @@ const st = StyleSheet.create({
     position: 'absolute',
     left: 24,
     right: 24,
-    bottom: 40,
+    bottom: 96,
     backgroundColor: 'rgba(46,41,33,0.92)',
     borderRadius: 14,
     paddingVertical: 12,
