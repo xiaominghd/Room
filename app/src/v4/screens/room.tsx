@@ -210,7 +210,11 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         renderItem={({ item }) => {
           const mine = item.senderId === me.id;
           return (
-            <View style={[st.row, mine ? { alignSelf: 'flex-end', alignItems: 'flex-end' } : { alignSelf: 'flex-start' }]}>
+            <Pressable
+              onLongPress={() => nav.open('actions')}
+              delayLongPress={420}
+              style={[st.row, mine ? { alignSelf: 'flex-end', alignItems: 'flex-end' } : { alignSelf: 'flex-start' }]}
+            >
               <View style={[st.bubble, mine ? st.bubbleMine : st.bubbleTheirs]}>
                 {item.kind === 'card' ? <Text style={st.cardTag}>卡片</Text> : null}
                 <Text style={[st.msgTx, mine && { color: C.white }]}>
@@ -219,7 +223,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               </View>
               {item.pending ? <Text style={st.meta}>发送中</Text> : null}
               {item.failed ? <Text style={[st.meta, { color: C.rust }]}>发送失败 · 重发</Text> : null}
-            </View>
+            </Pressable>
           );
         }}
       />
