@@ -31,6 +31,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [theirDoor, setTheirDoor] = useState<'open' | 'closed'>('open');
   const [theirLine] = useState('');
   const [closedLine, setClosedLine] = useState('');
+  const [doorCard, setDoorCard] = useState(false);
   const [roomName, setRoomName] = useState('我们的房间');
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const listRef = useRef<FlatList<Row>>(null);
@@ -120,6 +121,19 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       setLine('');
       setDoor('open');
       merge([r.message]);
+    } catch {
+      nav.say('开门失败');
+    }
+  }
+
+  // 门口有卡：点了直接开门（demo 的 use-card），不写卡
+  async function useCard() {
+    try {
+      await api.knock('（用了门口的卡）');
+      setDoorCard(false);
+      setDoor('open');
+      await refresh();
+      nav.say('门开了');
     } catch {
       nav.say('开门失败');
     }
@@ -302,9 +316,9 @@ const st = StyleSheet.create({
   sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center' },
   sendTx: { color: C.white, fontSize: 13 },
   closedLayer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.dark, justifyContent: 'space-between' },
-  closedHandle: { alignSelf: 'center', marginTop: 62, width: 58, height: 4, borderRadius: 2, backgroundColor: 'rgba(251,248,243,0.25)' },
+  closedHandle: { alignSelf: 'center', marginTop: 62, width: 58, height: 4, borderRadius: 2, backgroundColor: 'rgba(251,248,243,0.42)' },
   closedQuoteWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
-  closedQuote: { fontSize: 17, lineHeight: 28, color: C.bg, textAlign: 'center' },
+  closedQuote: { fontSize: 15, lineHeight: 25, color: C.bg, textAlign: 'center' },
   doorCardLine: { marginTop: 20, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(251,248,243,0.4)' },
   doorCardTx: { fontSize: 11, color: 'rgba(251,248,243,0.8)' },
   closedComposer: {
@@ -312,10 +326,16 @@ const st = StyleSheet.create({
     marginBottom: 22,
     paddingVertical: 15,
     alignItems: 'center',
-    borderRadius: 999,
+    borderRadius: 16,
+    height: 52,
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(251,248,243,0.22)',
-    backgroundColor: 'rgba(251,248,243,0.06)',
+    borderColor: 'rgba(251,248,243,0.18)',
+    backgroundColor: 'rgba(251,248,243,0.10)',
+    shadowColor: '#FBF8F3',
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 4,
   },
   closedLine: { fontSize: 14, color: 'rgba(251,248,243,0.75)' },
   halfLayer: {
