@@ -110,7 +110,7 @@ export function createMemoryRepo() {
     },
     async markCardsDelivered(rid, uid) {
       for (const m of db.messages) {
-        if (m.roomId === rid && m.senderId === uid && m.kind === 'card' && !m.cardDeliveredAt) {
+        if (m.roomId === rid && (!uid || m.senderId === uid) && m.kind === 'card' && !m.cardDeliveredAt) {
           m.cardDeliveredAt = Date.now();
         }
       }

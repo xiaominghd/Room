@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+﻿import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Btn, Field, Note, Pad, Page, Sub, Title, useKeyboardPad } from '../ui';
 import { C } from '../theme';
 import { useNav } from '../nav';
@@ -12,6 +12,10 @@ export function Launch() {
   return (
     <Page>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        {/* 门：和 demo 的 logo 一个形状 */}
+        <View style={{ width: 56, height: 76, borderWidth: 1.5, borderColor: C.rust, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderBottomLeftRadius: 4, borderBottomRightRadius: 4, justifyContent: 'center', alignItems: 'flex-end', paddingRight: 12, marginBottom: 22 }}>
+          <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: C.rust }} />
+        </View>
         <Text style={{ fontSize: 34, fontWeight: '600', color: C.ink, letterSpacing: 6 }}>房间</Text>
         <Text style={{ marginTop: 10, fontSize: 13, color: C.ink2, letterSpacing: 2 }}>两个人，一间房</Text>
         <Text style={{ marginTop: 28, fontSize: 11, color: C.ink3 }}>正在检查</Text>
@@ -179,3 +183,20 @@ export function InviteH5() {
     </Page>
   );
 }
+
+const st = StyleSheet.create({
+  door: {
+    width: 56,
+    height: 76,
+    borderWidth: 1.5,
+    borderColor: C.rust,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    paddingRight: 12,
+  },
+  doorKnob: { width: 5, height: 5, borderRadius: 3, backgroundColor: C.rust },
+});

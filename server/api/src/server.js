@@ -1,4 +1,4 @@
-// HTTP 服务：零依赖，路由用一张表。
+﻿// HTTP 服务：零依赖，路由用一张表。
 // 只做骨架：注册 / 登录 / 进房 / 发消息 / 补拉 / 对齐 / 门 / 留 / 此刻。
 // 没做的：AI、推送、导出、看图取址、特别记忆（下一版补）。
 import http from 'node:http';
@@ -343,6 +343,8 @@ async function main() {
     if (!card) return fail(res, 422, 'no_card', '先写一句');
     if (D.len(card) > 80) return fail(res, 422, 'card_too_long', '卡片最多 80 字');
 
+    // 一间房只允许一张「门口卡」（唯一索引 messages_door），插新卡前先把旧的标记为已取走
+    await repo.markCardsDelivered(user.roomId, null);
     const today = D.todayIn(TZ);
     const day = await repo.ensureDay(user.roomId, today);
     const seq = await repo.nextSeq(user.roomId);
