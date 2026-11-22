@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Btn, Field, Note, Pad, Page, Sub, Title } from '../ui';
 import { C } from '../theme';
@@ -31,6 +31,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
   const [pass, setPass] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [host, setHost] = useState(getBase());
 
   async function go() {
     setErr('');
@@ -41,6 +42,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
       const d = await api.login(phone, pass);
       setToken(d.token);
       onLoggedIn(d.user);
+      nav.go('room');
     } catch (e) {
       const k = e as ApiError;
       setErr(k.code === 'bad_credential' ? '手机号或密码不对' : k.code === 'network' ? '连不上服务器' : '登录失败');
@@ -58,6 +60,12 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
         <Field placeholder="密码" value={pass} onChangeText={setPass} secureTextEntry />
         {err ? <Note>{err}</Note> : null}
         <Btn label={busy ? '稍等…' : '登录'} onPress={go} wide disabled={busy} />
+        <Field
+          placeholder="服务器地址"
+          value={host}
+          onChangeText={(v) => { setHost(v); setBase(v); }}
+          autoCapitalize="none"
+        />
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 18, marginTop: 18 }}>
           <Btn kind="link" label="没有账号，注册" onPress={() => nav.go('register')} />
           <Btn kind="link" label="忘记密码" onPress={() => nav.go('forgot-password')} />
@@ -89,6 +97,7 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
       const d = await api.register(phone, p1);
       setToken(d.token);
       onLoggedIn(d.user);
+      nav.go('room');
     } catch (e) {
       const k = e as ApiError;
       setErr(k.code === 'phone_taken' ? '这个手机号注册过，去登录' : k.code === 'network' ? '连不上服务器' : '注册失败');
