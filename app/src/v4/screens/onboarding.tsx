@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Btn, Field, Note, Pad, Page, Sub, Title, useKeyboardPad } from '../ui';
 import { C } from '../theme';
@@ -59,6 +59,7 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
         <Field placeholder="手机号" value={phone} onChangeText={setPhone} keyboardType="number-pad" maxLength={11} />
         <Field placeholder="密码" value={pass} onChangeText={setPass} secureTextEntry />
         {err ? <Note>{err}</Note> : null}
+        <View style={{ height: 28 }} />
         <Btn label={busy ? '稍等…' : '登录'} onPress={go} wide disabled={busy} />
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 18, marginTop: 18 }}>
           <Btn kind="link" label="没有账号，注册" onPress={() => nav.go('register')} />
@@ -127,6 +128,7 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
           </Text>
         </Pressable>
         {err ? <Note>{err}</Note> : null}
+        <View style={{ height: 28 }} />
         <Btn label={busy ? '稍等…' : '注册'} onPress={go} wide disabled={busy} />
         <View style={{ alignItems: 'center', marginTop: 18 }}>
           <Btn kind="link" label="已有账号，去登录" onPress={() => nav.go('login')} />

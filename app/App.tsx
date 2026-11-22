@@ -1,4 +1,4 @@
-// 房间 · App 入口
+﻿// 房间 · App 入口
 // 24 个页面全都在（形态照 demo），里面先用假数据；聊天/登录/关门已经接真接口。
 import React, { useState } from 'react';
 import { SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
@@ -91,13 +91,6 @@ function Shell() {
       <Router me={me} onLoggedIn={setMe} />
       <Sheets onLogout={logout} />
       <Toast text={nav.toast} />
-      {me ? (
-        <View style={st.tabbar}>
-          <Tab label="房间" active={nav.route === 'room'} onPress={() => nav.go('room')} />
-          <Tab label="相册" active={nav.route === 'album'} onPress={() => nav.go('album')} />
-          <Tab label="我的" active={nav.route === 'me'} onPress={() => nav.go('me')} />
-        </View>
-      ) : null}
     </View>
   );
 }

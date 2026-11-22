@@ -1,7 +1,8 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
@@ -15,16 +16,19 @@ import { useNav } from '../nav';
 import { api, ApiError, Msg, openStream } from '../api';
 
 type Row = Msg & { pending?: boolean; failed?: boolean; clientId?: string };
+type DoorState = 'open' | 'half' | 'closed';
 
 export function Room({ me }: { me: { id: string; name: string } }) {
   const nav = useNav();
   const kbPad = useKeyboardPad();
+
   const [rows, setRows] = useState<Row[]>([]);
   const [text, setText] = useState('');
-  const [half, setHalf] = useState(false); // 半关：写关门那句
-  const [halfLine, setHalfLine] = useState('');
-  const [closed, setClosed] = useState<{ line: string } | null>(null);
-  const [card, setCard] = useState('');
+  const [line, setLine] = useState('');
+  const [door, setDoor] = useState<DoorState>('open');
+  const [halfFrom, setHalfFrom] = useState<'open' | 'closed'>('open');
+  const [theirDoor, setTheirDoor] = useState<'open' | 'closed'>('open');
+  const [theirLine] = useState('');
   const [roomName, setRoomName] = useState('我们的房间');
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const listRef = useRef<FlatList<Row>>(null);
@@ -41,7 +45,10 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const refresh = useCallback(async () => {
     try {
       const feed = await api.feed(0);
-      if (feed.door === 'closed') return;
+      if (feed.door === 'closed') {
+        setDoor('closed');
+        return;
+      }
       merge(feed.items);
     } catch {}
   }, [merge]);
@@ -60,12 +67,16 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     const close = openStream(
       (ev) => {
         if (ev.type === 'message') merge([ev.message]);
-        else if (ev.type === 'door') setClosed(ev.state === 'closed' ? { line: '' } : null);
+        else if (ev.type === 'door') {
+          const mine = ev.by === me.id;
+          if (mine) setDoor(ev.state === 'closed' ? 'closed' : 'open');
+          else setTheirDoor(ev.state === 'closed' ? 'closed' : 'open');
+        }
       },
       (s) => setLive(s === 'open' ? 'open' : 'closed')
     );
     return close;
-  }, [merge]);
+  }, [merge, me.id]);
 
   async function send() {
     const v = text.trim();
@@ -76,53 +87,71 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     setRows((p) => [...p, { id: temp, seq: temp, kind: 'text', body: v, senderId: me.id, pending: true, clientId } as Row]);
     try {
       const r = await api.send(v, clientId);
-      setRows((p) => p.filter((x) => x.clientId !== clientId).concat([r.message as Row]).sort((a, b) => Number(a.seq) - Number(b.seq)));
+      setRows((p) =>
+        p.filter((x) => x.clientId !== clientId).concat([r.message as Row]).sort((a, b) => Number(a.seq) - Number(b.seq))
+      );
     } catch (e) {
-      const k = (e as ApiError).code;
+      const code = (e as ApiError).code;
       setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, pending: false, failed: true } : x)));
-      if (k === 'door_closed') setClosed({ line: '' });
+      if (code === 'door_closed') setDoor('closed');
     }
   }
 
   async function doClose() {
-    const v = halfLine.trim();
+    const v = line.trim();
     if (!v) return nav.say('说点什么再关');
     try {
       await api.closeDoor(v);
-      setHalf(false);
-      setHalfLine('');
-      setClosed({ line: v });
+      setLine('');
+      setDoor('closed');
     } catch {
       nav.say('关门失败');
     }
   }
 
   async function doKnock() {
-    const v = card.trim();
+    const v = line.trim();
     if (!v) return nav.say('开门要先写一张卡');
     try {
       const r = await api.knock(v);
-      setCard('');
-      setClosed(null);
+      setLine('');
+      setDoor('open');
       merge([r.message]);
     } catch {
       nav.say('开门失败');
     }
   }
 
+  // 上拉手柄 → 半关（demo 里是 data-act="half"）
+  const pan = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_e, g) => g.dy < -8,
+      onPanResponderRelease: () => setDoor('half'),
+    })
+  ).current;
+
   return (
-    <KeyboardAvoidingView style={[st.page, { paddingBottom: kbPad }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView
+      style={[st.page, { paddingBottom: kbPad }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      {/* 顶栏：左「我的」，右「相册」——不是底部 Tab */}
       <View style={st.topbar}>
-        <Text style={st.roomTitle}>{roomName}</Text>
-        <Pressable onPress={() => nav.go('room-info')} hitSlop={10}>
-          <Text style={st.topRight}>{live === 'open' ? '⋯' : '重连中'}</Text>
+        <Pressable onPress={() => nav.go('me')} hitSlop={12} style={st.iconBtn}>
+          <Text style={st.icon}>我</Text>
+        </Pressable>
+        <Pressable onPress={() => nav.go('room-info')}>
+          <Text style={st.roomTitle}>{roomName}</Text>
+        </Pressable>
+        <Pressable onPress={() => nav.go('album')} hitSlop={12} style={st.iconBtn}>
+          <Text style={st.icon}>册</Text>
         </Pressable>
       </View>
 
-      {closed ? (
+      {theirDoor === 'closed' ? (
         <View style={st.strip}>
           <Text style={st.stripT}>对方关着门</Text>
-          {closed.line ? <Text style={st.stripQ}>{closed.line}</Text> : null}
+          {theirLine ? <Text style={st.stripQ}>{theirLine}</Text> : null}
           <Text style={st.stripH}>你的消息会在对方开门时出现</Text>
         </View>
       ) : null}
@@ -151,75 +180,65 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         }}
       />
 
-      {rows.length === 0 ? (
-        <View style={{ paddingHorizontal: 18, paddingBottom: 6 }}>
-          <View style={st.aiChip}>
-            <Text style={st.aiTag}>AI</Text>
-            <Text style={st.aiTx}>这一天快结束了，有什么想跟 TA 说的？</Text>
+      {/* 门开着：上拉手柄 + 图片 + 输入 + 语音 + 发送 */}
+      {door === 'open' ? (
+        <View style={st.composer}>
+          <View style={st.handleWrap} {...pan.panHandlers}>
+            <Pressable onPress={() => { setHalfFrom('open'); setDoor('half'); }} style={st.handle} />
+          </View>
+          <View style={st.composerRow}>
+            <Pressable style={st.iconBtnSm} onPress={() => nav.say('图片还没接')}>
+              <Text style={st.iconSm}>图</Text>
+            </Pressable>
+            <TextInput
+              style={st.input}
+              value={text}
+              onChangeText={setText}
+              placeholder="说点什么"
+              placeholderTextColor={C.ink3}
+              multiline
+            />
+            <Pressable style={st.iconBtnSm} onPress={() => nav.say('语音还没接')}>
+              <Text style={st.iconSm}>话</Text>
+            </Pressable>
+            <Pressable style={st.sendBtn} onPress={send}>
+              <Text style={st.sendTx}>发</Text>
+            </Pressable>
           </View>
         </View>
       ) : null}
 
-      {closed ? (
-        <View style={st.composer}>
-          <TextInput
-            style={st.input}
-            value={card}
-            onChangeText={setCard}
-            placeholder="写一张卡，门就开了"
-            placeholderTextColor={C.ink3}
-            maxLength={80}
-          />
-          <Pressable style={st.sendBtn} onPress={doKnock}>
-            <Text style={st.sendTx}>递出去</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <View style={st.composer}>
-          <TextInput
-            style={st.input}
-            value={text}
-            onChangeText={setText}
-            placeholder="说点什么"
-            placeholderTextColor={C.ink3}
-            multiline
-          />
-          {text.trim() ? (
-            <Pressable style={st.sendBtn} onPress={send}>
-              <Text style={st.sendTx}>递出去</Text>
-            </Pressable>
-          ) : (
-            <Pressable style={st.doorBtn} onPress={() => setHalf(true)}>
-              <Text style={st.doorTx}>关门</Text>
-            </Pressable>
-          )}
-        </View>
-      )}
+      {/* 门关着：点一句就开 */}
+      {door === 'closed' ? (
+        <Pressable style={st.closedComposer} onPress={() => { setHalfFrom('closed'); setDoor('half'); }}>
+          <Text style={st.closedLine}>说一句，门就开</Text>
+        </Pressable>
+      ) : null}
 
-      {/* 半关：写关门那句 */}
-      {half ? (
-        <KeyboardAvoidingView style={st.halfLayer} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable style={{ flex: 1 }} onPress={() => setHalf(false)} />
-          <View style={st.halfSheet}>
+      {/* 半关层：写关门那句 */}
+      {door === 'half' ? (
+        <View style={st.halfLayer}>
+          <Pressable style={{ flex: 1 }} onPress={() => setDoor('open')} />
+          <View style={[st.halfSheet, { paddingBottom: 26 + kbPad }]}>
             <TextInput
               style={st.halfInput}
-              value={halfLine}
-              onChangeText={setHalfLine}
+              value={line}
+              onChangeText={setLine}
               placeholder="关门之前，说点什么吧"
               placeholderTextColor={C.ink3}
               maxLength={24}
               autoFocus
             />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 16 }}>
-              <Pressable onPress={() => setHalf(false)} hitSlop={10}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 18 }}>
+              <Pressable onPress={() => setDoor('open')} hitSlop={10}>
                 <Text style={st.halfBtn}>算了</Text>
               </Pressable>
-              <Pressable onPress={doClose} hitSlop={10}>
-                <Text style={[st.halfBtn, { color: C.rust }]}>关</Text>
+              <Pressable onPress={halfFrom === 'closed' ? doKnock : doClose} hitSlop={10}>
+                <Text style={[st.halfBtn, { color: C.rust }]}>{halfFrom === 'closed' ? '开' : '关'}</Text>
               </Pressable>
             </View>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       ) : null}
     </KeyboardAvoidingView>
   );
@@ -227,16 +246,11 @@ export function Room({ me }: { me: { id: string; name: string } }) {
 
 const st = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg, paddingTop: TOP_INSET },
-  topbar: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18 },
+  topbar: { height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+  iconBtn: { width: 40, alignItems: 'center' },
+  icon: { fontSize: 14, color: C.ink2 },
   roomTitle: { fontSize: 16, fontWeight: '600', color: C.ink },
-  topRight: { fontSize: 14, color: C.ink3 },
-  strip: {
-    marginHorizontal: 18,
-    marginTop: 6,
-    padding: 14,
-    borderRadius: R.md,
-    backgroundColor: C.soft,
-  },
+  strip: { marginHorizontal: 16, marginBottom: 6, padding: 14, borderRadius: R.md, backgroundColor: C.soft },
   stripT: { fontSize: 12, color: C.ink2, letterSpacing: 1 },
   stripQ: { marginTop: 6, fontSize: 15, color: C.ink },
   stripH: { marginTop: 6, fontSize: 11, color: C.ink3 },
@@ -247,23 +261,19 @@ const st = StyleSheet.create({
   msgTx: { fontSize: 15, lineHeight: 22, color: C.ink },
   cardTag: { fontSize: 10, color: C.rust, marginBottom: 3, letterSpacing: 1 },
   meta: { marginTop: 3, fontSize: 10, color: C.ink3 },
-  aiChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: R.md,
-    backgroundColor: C.soft2,
-  },
-  aiTag: { fontSize: 10, color: C.rust, marginRight: 8, letterSpacing: 1 },
-  aiTx: { flex: 1, fontSize: 12, color: C.ink2 },
   composer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
     borderTopWidth: 1,
     borderTopColor: C.line2,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    paddingTop: 2,
+    backgroundColor: C.bg,
   },
+  handleWrap: { alignItems: 'center', paddingVertical: 8 },
+  handle: { width: 44, height: 4, borderRadius: 2, backgroundColor: C.line },
+  composerRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  iconBtnSm: { width: 36, height: 42, alignItems: 'center', justifyContent: 'center' },
+  iconSm: { fontSize: 13, color: C.ink3 },
   input: {
     flex: 1,
     minHeight: 42,
@@ -278,27 +288,16 @@ const st = StyleSheet.create({
     fontSize: 15,
     color: C.ink,
   },
-  sendBtn: {
-    marginLeft: 8,
-    height: 42,
-    paddingHorizontal: 16,
-    borderRadius: R.pill,
-    backgroundColor: C.dark,
+  sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center' },
+  sendTx: { color: C.white, fontSize: 13 },
+  closedComposer: {
+    borderTopWidth: 1,
+    borderTopColor: C.line2,
+    paddingVertical: 18,
     alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: C.bg,
   },
-  sendTx: { color: C.white, fontSize: 14 },
-  doorBtn: {
-    marginLeft: 8,
-    height: 42,
-    paddingHorizontal: 14,
-    borderRadius: R.pill,
-    borderWidth: 1,
-    borderColor: C.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  doorTx: { color: C.ink2, fontSize: 14 },
+  closedLine: { fontSize: 14, color: C.ink3 },
   halfLayer: {
     position: 'absolute',
     top: 0,
@@ -308,13 +307,7 @@ const st = StyleSheet.create({
     backgroundColor: 'rgba(20,17,12,0.35)',
     justifyContent: 'flex-end',
   },
-  halfSheet: {
-    backgroundColor: C.bg,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    padding: 20,
-    paddingBottom: 30,
-  },
+  halfSheet: { backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20 },
   halfInput: {
     height: 48,
     borderRadius: R.md,
