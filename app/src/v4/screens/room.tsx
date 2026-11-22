@@ -228,7 +228,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       {door === 'open' ? (
         <View style={st.composer}>
           <View style={st.handleWrap} {...pan.panHandlers}>
-            <Pressable onPress={() => { setHalfFrom('open'); setDoor('half'); }} style={st.handle} />
+            <Pressable onPress={() => { setHalfFrom('open'); setDoor('half'); }} hitSlop={16} style={st.handle} />
           </View>
           <View style={st.composerRow}>
             <Pressable style={st.iconBtnSm} onPress={() => nav.say('图片还没接')} accessibilityLabel="发图片">
@@ -315,8 +315,8 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               <Pressable onPress={() => { setLine(''); setDoor(halfFrom); }} hitSlop={10}>
                 <Text style={st.halfBtn}>算了</Text>
               </Pressable>
-              <Pressable onPress={halfFrom === 'closed' ? doKnock : doClose} hitSlop={10}>
-                <Text style={[st.halfBtn, { color: C.rust }]}>{halfFrom === 'closed' ? '开' : '关'}</Text>
+              <Pressable onPress={doClose} hitSlop={10}>
+                <Text style={[st.halfBtn, { color: C.rust }]}>关</Text>
               </Pressable>
             </View>
           </View>
@@ -351,7 +351,7 @@ const st = StyleSheet.create({
     paddingTop: 2,
     backgroundColor: C.bg,
   },
-  handleWrap: { alignItems: 'center', paddingVertical: 8 },
+  handleWrap: { alignItems: 'center', paddingVertical: 14 },
   handle: { width: 44, height: 4, borderRadius: 2, backgroundColor: C.line },
   composerRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   iconBtnSm: { width: 36, height: 42, alignItems: 'center', justifyContent: 'center' },
@@ -375,7 +375,7 @@ const st = StyleSheet.create({
   aiChip: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: R.md, backgroundColor: C.soft2 },
   aiTag: { fontSize: 10, color: C.rust, marginRight: 8, letterSpacing: 1 },
   aiTx: { flex: 1, fontSize: 12, color: C.ink2 },
-  openedLayer: { flex: 1, justifyContent: 'center', paddingHorizontal: 18 },
+  openedLayer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: 18 },
   cardBtnGhost: { flex: 1, height: 46, borderRadius: 999, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   cardBtnGhostTx: { fontSize: 15, color: C.ink2 },
   cardBtnMain: { flex: 1, height: 46, borderRadius: 999, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center' },
@@ -393,7 +393,15 @@ const st = StyleSheet.create({
     color: C.ink,
     textAlignVertical: 'top',
   },
-  closedLayer: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: C.dark, justifyContent: 'space-between' },
+  closedLayer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 46,
+    bottom: 0,
+    backgroundColor: C.dark,
+    justifyContent: 'space-between',
+  },
   closedHandle: { alignSelf: 'center', marginTop: 62, width: 58, height: 4, borderRadius: 2, backgroundColor: 'rgba(251,248,243,0.42)' },
   closedQuoteWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
   closedQuote: { fontSize: 15, lineHeight: 25, color: C.bg, textAlign: 'center' },
