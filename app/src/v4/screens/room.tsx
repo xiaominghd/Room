@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { C, R } from '../theme';
 import { TOP_INSET, useKeyboardPad } from '../ui';
 import { useNav } from '../nav';
@@ -155,14 +156,14 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       <StatusBar barStyle={door === 'closed' ? 'light-content' : 'dark-content'} />
       {/* 顶栏：左「我的」，右「相册」——不是底部 Tab */}
       <View style={st.topbar}>
-        <Pressable onPress={() => nav.go('me')} hitSlop={12} style={st.iconBtn}>
-          <Text style={st.icon}>我</Text>
+        <Pressable onPress={() => nav.go('me')} hitSlop={12} style={st.iconBtn} accessibilityLabel="我的">
+          <Ionicons name="person-outline" size={21} color={C.ink} />
         </Pressable>
         <Pressable onPress={() => nav.go('room-info')}>
           <Text style={st.roomTitle}>{roomName}</Text>
         </Pressable>
-        <Pressable onPress={() => nav.go('album')} hitSlop={12} style={st.iconBtn}>
-          <Text style={st.icon}>册</Text>
+        <Pressable onPress={() => nav.go('album')} hitSlop={12} style={st.iconBtn} accessibilityLabel="相册">
+          <Ionicons name="albums-outline" size={21} color={C.ink} />
         </Pressable>
       </View>
 
@@ -205,8 +206,8 @@ export function Room({ me }: { me: { id: string; name: string } }) {
             <Pressable onPress={() => { setHalfFrom('open'); setDoor('half'); }} style={st.handle} />
           </View>
           <View style={st.composerRow}>
-            <Pressable style={st.iconBtnSm} onPress={() => nav.say('图片还没接')}>
-              <Text style={st.iconSm}>图</Text>
+            <Pressable style={st.iconBtnSm} onPress={() => nav.say('图片还没接')} accessibilityLabel="发图片">
+              <Ionicons name="image-outline" size={21} color={C.ink2} />
             </Pressable>
             <TextInput
               style={st.input}
@@ -216,11 +217,11 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               placeholderTextColor={C.ink3}
               multiline
             />
-            <Pressable style={st.iconBtnSm} onPress={() => nav.say('语音还没接')}>
-              <Text style={st.iconSm}>话</Text>
+            <Pressable style={st.iconBtnSm} onPress={() => nav.say('语音还没接')} accessibilityLabel="语音">
+              <Ionicons name="mic-outline" size={21} color={C.ink2} />
             </Pressable>
-            <Pressable style={st.sendBtn} onPress={send}>
-              <Text style={st.sendTx}>发</Text>
+            <Pressable style={st.sendBtn} onPress={send} accessibilityLabel="发送">
+              <Ionicons name="arrow-up" size={19} color={C.bg} />
             </Pressable>
           </View>
         </View>

@@ -1,6 +1,6 @@
 ﻿// 设计组件：只放「形状」，不放业务。
 // 数值全部来自 demo/styles.css，和网页版一致。
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -53,13 +53,15 @@ export function TopBar({
 // 这里只补「窗口没变矮」的那部分，两种情况都不会多推一截。
 export function useKeyboardPad() {
   const [pad, setPad] = useState(0);
+  const base = useRef(Dimensions.get('window').height);
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', (e) => {
+      const kb = e.endCoordinates.height;
       const win = Dimensions.get('window').height;
-      const screen = Dimensions.get('screen').height;
-      const shrunk = Math.max(0, screen - win);
-      const extra = e.endCoordinates.height - shrunk;
-      setPad(extra > 60 ? extra : 0);
+      // 窗口被压缩了多少（resize 模式会压缩，pan 模式不变）
+      const shrunk = Math.max(0, base.current - win);
+      // 压缩够了就不用补；没压缩才自己补一个键盘高度
+      setPad(shrunk > kb * 0.6 ? 0 : kb);
     });
     const hide = Keyboard.addListener('keyboardDidHide', () => setPad(0));
     return () => {
