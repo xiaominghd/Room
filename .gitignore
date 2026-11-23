@@ -35,3 +35,4 @@ server/.env
 # 本地密钥（不要提交）
 .ssh/
 app/dist-check/
+server/scripts/.partner.json
