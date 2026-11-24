@@ -1,0 +1,113 @@
+﻿# 现状归档（2026-11-24）
+
+> 这份文件回答一个问题：**现在到底有什么是真的。**
+> 上一次全面审查在 2026-11-22（五份审查 + 三份门逻辑审查），之后只做了「接真接口第一批」。
+
+## 一句话
+
+**产品规则、界面形态、后端骨架都齐了；真能用的只有「登录注册 + 收发消息 + 开关门 + 留/取消留」这一小段。**
+
+---
+
+## 一、产品与文档（做完）
+
+| 文件 | 内容 |
+|---|---|
+| `PRD-v4.md` | v4.7，唯一的规则来源（21 天、日记、留、门、此刻、特别记忆） |
+| `DECISIONS.md` | 已定的十件事 + 三条设计原则 + 推翻记录 |
+| `TIMELINE.md` | 第 0–40 天逐日推演 |
+| `FIRST-RUN.md` | 第一次使用的十步 |
+| `UI-STRUCTURE.md` | 24 个页面逐屏结构、状态、文案 |
+| `APP-PAGES.md` | 页面清单、状态机、错误提示 |
+| `COPY.md` | 全站文案 150+ 句 |
+| `DATA-MODEL.md` v0.2 | 10 张表 + 4 个函数 + 字段解释 |
+| `PLAIN-MODEL.md` | 给非技术看的白话版数据模型 |
+| `ENVIRONMENT.md` | 后端环境从零到验收 |
+| `VERIFY.md` | 怎么自己验证 |
+| `ROADMAP.md` | 八个需要单独立项的大项 |
+| `BACKEND.md` / `AGREEMENTS.md` / `VISION.md` | 后端约定、协议、愿景 |
+
+## 二、网页原型（做完，作为设计真源）
+
+`demo/`：24 个页面 + 12 个弹层，无构建、双击即开。
+配套：`_design/smoke.js`（116 项交互测试）、`check_dom.py`（结构检查）、`audit_elements.py`（死元素 0）。
+
+## 三、后端（跑通，能真跑）
+
+| 项 | 状态 |
+|---|---|
+| 数据库 | 11 张表、13 个索引、4 个函数，`schema.sql` |
+| 种子/自检 | `seed.sql`（两篇日记）、`verify.sql`（13 条必须报错，实测全过） |
+| API | 17 个路由，零依赖启动（无库时走内存模式） |
+| 实时推送 | SSE，实测 350ms 内到达 |
+| 容器 | `docker-compose.yml`：`room-db` + `room-api`，实测端到端通过 |
+| 单测 | `server/api/test/api.test.js` 12 项 |
+| 业务规则验收 | `server/scripts/verify-story.ps1` 18 项 |
+| 假人 | `server/scripts/partner.mjs`：命令行扮演第二个人 |
+
+## 四、App（形态齐，功能半真）
+
+`app/`：Expo SDK 58 + RN 0.88，24 个页面 + 9 个弹层。
+
+### 真的能用（连了后端）
+
+| 功能 | 说明 |
+|---|---|
+| 注册 / 登录 | 不带码自动建房；带码进别人的房 |
+| 发消息 | 幂等 `clientId`，顺序靠 `seq` |
+| 实时接收 | SSE，断线 3 秒重连，重连后按 `hello` 补拉 |
+| 关门 | 那句不能空，≤24 字；关门后收不到也发不出 |
+| 开门 | 写卡（≤80 字）→ 递出去 → 补拉排队消息 |
+| 长按菜单 | 能弹出（内容是占位） |
+| 留 / 取消留 | 真调接口 |
+| 退出登录 | 调 `/auth/logout` + 清栈回登录 |
+| 撤回 | 服务端推、前端会处理（**还没有入口**） |
+
+### 假数据 / 只弹提示
+
+相册（整页假数据）、日记内容、此刻、特别记忆、个人资料、改名、通知开关、导出、反馈、账号安全（改密/换号/注销）、房间信息（房间码写死）、分享、邀请进房。
+
+## 五、你能自己验的动作
+
+```powershell
+# 1. 后端
+cd D:\Work\IM\server
+docker compose up -d
+
+# 2. App
+cd D:\Work\IM\app
+npx expo start           # 手机 Expo Go 扫码
+
+# 3. 假人（另一个客户端）
+cd D:\Work\IM\server\scripts
+node partner.mjs join 你手机上的房间码
+node partner.mjs send "你好"
+node partner.mjs close "今晚到这儿"
+```
+
+四套自检：
+
+```
+node _design/smoke.js                        界面 116 项
+node server/api/test/api.test.js             接口 12 项
+powershell -File server/scripts/verify-story.ps1   业务规则 18 项
+docker exec room-db psql -f /tmp/verify.sql  数据库约束 13 条
+```
+
+## 六、还没做的（按大小）
+
+**大件**（见 `ROADMAP.md`）：账号与会话、消息完整性、相册与记忆、门与门口卡片、通知、导出、导航、设计系统。
+
+**小件**（随手可修）：
+- 「发送失败 · 重发」不可点
+- 房间信息显示写死的 `7K2M9X`
+- 通知三个开关不保存
+- 导出是假的
+- 撤回没有入口
+
+## 七、归档信息
+
+- 提交：45 个，最新 `6fa180a`
+- 文件：116 个
+- 分支：`master`
+- 本地开发环境：Windows + Docker Desktop（用完可关，数据卷保留）
