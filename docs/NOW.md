@@ -38,7 +38,7 @@
 |---|---|
 | 数据库 | 11 张表、13 个索引、4 个函数，`schema.sql` |
 | 种子/自检 | `seed.sql`（两篇日记）、`verify.sql`（13 条必须报错，实测全过） |
-| API | 21 个路由，零依赖启动（无库时走内存模式） |
+| API | 22 个路由，零依赖启动（无库时走内存模式） |
 | 实时推送 | SSE，实测 350ms 内到达 |
 | 容器 | `docker-compose.yml`：`room-db` + `room-api`，实测端到端通过 |
 | 单测 | `server/api/test/api.test.js` 22 项 |
