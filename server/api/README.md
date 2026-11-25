@@ -44,6 +44,16 @@ node test/account.functional.mjs --md test/account-functional.report.md   # 顺�
 预期状态码/字段，输出「编号 / 用例 / 结果 / 实际」，报告可以直接给人看。最近一次结果见
 [`test/account-functional.report.md`](test/account-functional.report.md)。
 
+### 对抗性测试（专找 bug）
+
+```bash
+node test/adversarial.mjs                                  # 21 个探针：非字符串 / 超长 / 零宽 / NUL / 并发 / 状态错位
+node test/adversarial.mjs --md test/adversarial.report.md  # 出报告
+```
+
+不预设标准答案，只检查不变量；发现的问题标 `BUG`。最近一次 14 条，报告见
+[`test/adversarial.report.md`](test/adversarial.report.md)。标「PG」的结论来自 schema 约束推导，未连库实测。
+
 ## 环境变量
 
 | 变量 | 默认 | 作用 |
