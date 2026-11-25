@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { pickName, hasControlChars } from '../src/domain.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -441,4 +442,109 @@ test('注销到期：账号真被删掉，手机号释放出来', async () => {
   } finally {
     slow.kill();
   }
+});
+
+// ---------------------------------------------------------------------------
+// 对抗性测试找出来的 500：每个都钉一条回归
+// ---------------------------------------------------------------------------
+
+test('登录：密码不是字符串也不会 500', async () => {
+  // 用一个没被试错过的号，免得撞上登录限流
+  await call('POST', '/v1/auth/register', { phone: '13900000030', password: 'password-k' });
+  for (const pw of [12345678, null, {}, [], true]) {
+    const r = await call('POST', '/v1/auth/login', { phone: '13900000030', password: pw });
+    assert.equal(r.status, 401, `password=${JSON.stringify(pw)} 应该是 401`);
+    assert.equal(r.body.error.code, 'bad_credential');
+  }
+  // 服务还活着，不是 500
+  const state = await call('GET', '/v1/room/state', null, token);
+  assert.equal(state.status, 200);
+});
+
+test('消息：clientId 必须是 1–64 个字符', async () => {
+  let r = await call('POST', '/v1/messages', { text: 'hi', clientId: 'c'.repeat(65) });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_client_id');
+
+  r = await call('POST', '/v1/messages', { text: 'hi', clientId: 123 });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_client_id');
+});
+
+test('消息：引用不存在的 / 已撤回的 / 非数字都被拒', async () => {
+  let r = await call('POST', '/v1/messages', { text: '引用空气', clientId: 'quote-1', quoteId: 999999 });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_quote');
+
+  r = await call('POST', '/v1/messages', { text: '引用字母', clientId: 'quote-2', quoteId: 'abc' });
+  assert.equal(r.status, 422);
+
+  const src = await call('POST', '/v1/messages', { text: '待撤回', clientId: 'quote-3' });
+  const id = src.body.message.id;
+  await call('POST', `/v1/messages/${id}/recall`);
+  r = await call('POST', '/v1/messages', { text: '引用已撤回', clientId: 'quote-4', quoteId: id });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.code, 'quote_recalled');
+
+  const src2 = await call('POST', '/v1/messages', { text: '可以引用', clientId: 'quote-5' });
+  r = await call('POST', '/v1/messages', { text: '正常引用', clientId: 'quote-6', quoteId: src2.body.message.id });
+  assert.equal(r.status, 201);
+  assert.equal(r.body.message.quoteId, src2.body.message.id);
+});
+
+test('控制字符：正文 / 房间名 / 门牌 / 卡片都被拒', async () => {
+  let r = await call('POST', '/v1/messages', { text: 'a\u0000b', clientId: 'ctrl-1' });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_chars');
+
+  r = await call('PATCH', '/v1/room', { name: '房\u0000名' });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_chars');
+
+  // 名字传数字不该把 trim 打崩
+  r = await call('PATCH', '/v1/room', { name: 123 });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_name');
+
+  r = await call('POST', '/v1/door/close', { line: '睡\u0000了' });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_chars');
+});
+
+test('门：卡片不能撤回（否则门会开在一张空卡上）', async () => {
+  let r = await call('POST', '/v1/door/close', { line: '试卡' });
+  assert.equal(r.status, 201);
+
+  r = await call('POST', '/v1/door/knock', { card: '开门\u0000' });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_chars');
+
+  r = await call('POST', '/v1/door/knock', { card: '回来了' });
+  assert.equal(r.status, 201);
+  const cardId = r.body.message.id;
+
+  const recall = await call('POST', `/v1/messages/${cardId}/recall`);
+  assert.equal(recall.status, 409);
+  assert.equal(recall.body.error.code, 'cannot_recall_card');
+});
+
+test('撤回：非数字 id 是 404，不是 500', async () => {
+  const r = await call('POST', '/v1/messages/abc/recall');
+  assert.equal(r.status, 404);
+  assert.equal(r.body.error.code, 'no_such_message');
+});
+
+test('默认名：房间内不重名，池子用完加序号', () => {
+  for (let i = 0; i < 50; i += 1) {
+    const n = pickName(['青禾', '阿灯']);
+    assert.ok(n !== '青禾' && n !== '阿灯', `不该选到已占用的名字：${n}`);
+  }
+
+  const all = ['小满', '青禾', '南风', '白露', '阿灯', '小岛', '北岸', '麦子'];
+  const extra = pickName(all);
+  assert.ok(!all.includes(extra), `池子用完应该加序号，实际给了 ${extra}`);
+  assert.ok(extra.length <= 12);
+
+  assert.equal(hasControlChars('a\u0000'), true);
+  assert.equal(hasControlChars('a\nb'), false);
 });

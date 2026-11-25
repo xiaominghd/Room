@@ -308,9 +308,15 @@ async function main() {
       const feed = await req('GET', '/v1/feed?after=0', undefined, { tok: u.token });
       const card = feed.data.items.find((m) => m.id === cardId);
       const emptied = card && card.body === null;
+      if (recall.status === 200) {
+        return {
+          verdict: 'BUG',
+          detail: `撤回 ${recall.status}；卡正文${emptied ? '被清空' : '还在'}；门已开在空卡上。PG 的 card_has_body 会 500`,
+        };
+      }
       return {
-        verdict: recall.status === 200 ? 'BUG' : 'OK',
-        detail: `撤回 ${recall.status}；卡正文 ${emptied ? '被清空' : '还在'}；门已是开门态（key_card 指向这张空卡）。PG 的 card_has_body 约束会直接 500`,
+        verdict: 'OK',
+        detail: `撤回被拒 ${recall.status}/${recall.data?.error?.code}；卡正文${emptied ? '被清空' : '还在'}；门正常开着`,
       };
     });
 
@@ -318,10 +324,10 @@ async function main() {
     await runProbe('P-12', 'quoteId 指向不存在的消息', async () => {
       const u = await newUser();
       const r = await req('POST', '/v1/messages', { text: '引用空气', clientId: 'q-1', quoteId: 999999 }, { tok: u.token });
-      return {
-        verdict: r.status === 201 ? 'BUG' : 'OK',
-        detail: `201 接受，quoteId=999999 原样入库；PG 的 quote_in_room 外键会拒绝（500）`,
-      };
+      if (r.status === 201) {
+        return { verdict: 'BUG', detail: '201 接受，quoteId=999999 原样入库；PG 的 quote_in_room 外键会拒绝（500）' };
+      }
+      return { verdict: 'OK', detail: `被拒 ${r.status}/${r.data?.error?.code}` };
     });
 
     // P-13 正文里的 NUL 字符
@@ -329,12 +335,10 @@ async function main() {
       const u = await newUser();
       const text = 'a\u0000b';
       const r = await req('POST', '/v1/messages', { text, clientId: 'nul-1' }, { tok: u.token });
-      const feed = await req('GET', '/v1/feed?after=0', undefined, { tok: u.token });
-      const got = feed.data.items?.find((m) => m.seq === r.data?.message?.seq);
-      return {
-        verdict: r.status === 201 ? 'BUG' : 'OK',
-        detail: `201 接受并返回（${JSON.stringify(got?.body)}）；PG 的 UTF8 编码不接受 0x00，会 500`,
-      };
+      if (r.status === 201) {
+        return { verdict: 'BUG', detail: '201 接受并返回；PG 的 UTF8 编码不接受 0x00，会 500' };
+      }
+      return { verdict: 'OK', detail: `被拒 ${r.status}/${r.data?.error?.code}` };
     });
 
     // P-14 不存在的日历日期
@@ -383,10 +387,13 @@ async function main() {
     await runProbe('P-17', 'clientId 塞 100KB', async () => {
       const u = await newUser();
       const r = await req('POST', '/v1/messages', { text: '长 clientId', clientId: 'c'.repeat(100000) }, { tok: u.token });
-      return {
-        verdict: r.status === 201 ? 'BUG' : 'OK',
-        detail: `${r.status}，无长度上限；PG 的 messages_client 唯一索引最大约 2704 字节，这条在 PG 上会 500`,
-      };
+      if (r.status === 201) {
+        return {
+          verdict: 'BUG',
+          detail: '201，无长度上限；PG 的 messages_client 唯一索引最大约 2704 字节，这条在 PG 上会 500',
+        };
+      }
+      return { verdict: 'OK', detail: `被拒 ${r.status}/${r.data?.error?.code}（PG 的唯一索引单行上限约 2704 字节）` };
     });
 
     // P-18 正文长度边界 2000 / 2001

@@ -28,8 +28,9 @@ cd server/api
 node test/api.test.js
 ```
 
-22 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
-改密码 / 换手机号 / 注销冷却与撤销 / 单设备顶号 / 登录限流 / 临时密码强制改密。
+29 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
+改密码 / 换手机号 / 注销冷却与撤销 / 单设备顶号 / 登录限流 / 临时密码强制改密 /
+以及对抗性测试找出的 500 的回归（非字符串密码、超长 clientId、脏 quoteId、控制字符、撤卡、重名、非数字 id）。
 
 > 为什么不是 `node --test`：沙箱里 spawn 子进程会被拒。`node test/api.test.js` 直接在进程里跑，一样用 `node:test`。
 
@@ -51,8 +52,8 @@ node test/adversarial.mjs                                  # 21 个探针：非�
 node test/adversarial.mjs --md test/adversarial.report.md  # 出报告
 ```
 
-不预设标准答案，只检查不变量；发现的问题标 `BUG`。最近一次 14 条，报告见
-[`test/adversarial.report.md`](test/adversarial.report.md)。标「PG」的结论来自 schema 约束推导，未连库实测。
+不预设标准答案，只检查不变量；发现的问题标 `BUG`。最近一次 21 个探针里 8 条仍是 BUG，
+报告见 [`test/adversarial.report.md`](test/adversarial.report.md)。标「PG」的结论来自 schema 约束推导，未连库实测。
 
 ## 环境变量
 

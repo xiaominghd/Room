@@ -25,6 +25,8 @@ const hash = (pw) => {
   return `${salt}:${scryptSync(pw, salt, 32).toString('hex')}`;
 };
 const verify = (pw, stored) => {
+  // 类型不对不该把 scrypt 打崩成 500：数字 / null / 对象一律当「密码不对」
+  if (typeof pw !== 'string') return false;
   const [salt, key] = (stored || '').split(':');
   if (!salt || !key) return false;
   const a = Buffer.from(key, 'hex');
@@ -36,10 +38,6 @@ const code = () => {
   let s = '';
   for (let i = 0; i < 6; i += 1) s += chars[Math.floor(Math.random() * chars.length)];
   return s;
-};
-const name = () => {
-  const pool = ['小满', '青禾', '南风', '白露', '阿灯', '小岛', '北岸', '麦子'];
-  return pool[Math.floor(Math.random() * pool.length)];
 };
 const tempPassword = () => String(randomInt(10000000, 100000000)); // 8 位数字
 const safeEqual = (a, b) => {
@@ -124,6 +122,25 @@ async function main() {
   }
 
   const routes = [];
+
+  // 进房 / 建房时取名字：先避开房里已有的名字；
+  // 万一两个人同时进房、名字还是撞了（PG 的 users_name 唯一索引 23505），换个带序号的重试。
+  async function joinWithName(user, roomId, slot, members, preferred = '') {
+    const taken = (members || []).map((m) => m.username);
+    const used = new Set(taken.map((n) => String(n || '').trim().toLowerCase()));
+    const wanted = preferred && !used.has(preferred.toLowerCase()) ? preferred : '';
+    for (let round = 0; round < 3; round += 1) {
+      const username = round === 0 && wanted ? wanted : D.pickName(taken, round);
+      try {
+        return await repo.setUserRoom(user.id, roomId, slot, username);
+      } catch (e) {
+        if (e && e.code === '23505' && round < 2) continue;
+        throw e;
+      }
+    }
+    return null;
+  }
+
   // 实时推送：一个用户可以有多个连接（同一台设备多开也算），断开就清
   const streams = new Map(); // userId -> Set<res>
   const sseSend = (res, obj) => {
@@ -221,14 +238,14 @@ async function main() {
     let me;
     if (room) {
       const slot = members.some((m) => m.slot === 1) ? 2 : 1;
-      me = await repo.setUserRoom(user.id, room.id, slot, name());
+      me = await joinWithName(user, room.id, slot, members);
       if (members.length === 1) {
         await repo.setJoinCode(room.id, null); // 满员：码立刻作废
         room = { ...room, joinCode: null };    // 返回值也别把作废的码递回去
       }
     } else {
       room = await repo.createRoom({ name: '我们的房间', joinCode: code() });
-      me = await repo.setUserRoom(user.id, room.id, 1, name());
+      me = await joinWithName(user, room.id, 1, []);
     }
     const token = newToken();
     await repo.createSession(user.id, token);
@@ -425,15 +442,18 @@ async function main() {
     }
     limit.reset();
     const slot = members.some((m) => m.slot === 1) ? 2 : 1;
-    const u = await repo.setUserRoom(user.id, room.id, slot, D.validRoomName(b.name) ? b.name.trim() : name());
+    const wanted = D.validRoomName(b.name) && !D.hasControlChars(b.name) ? b.name.trim() : '';
+    const u = await joinWithName(user, room.id, slot, members, wanted);
     if (members.length === 1) await repo.setJoinCode(room.id, null); // 满员：码立刻作废
     return json(res, 200, { room: { id: room.id, name: room.name }, me: { id: u.id, name: u.username, slot: u.slot } });
   }));
 
   on('PATCH', '/v1/room', guard(async (req, res, { user }) => {
     const b = await body(req);
+    if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
     if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
     if (!D.validRoomName(b.name)) return fail(res, 422, 'bad_name', '名字 1–12 字');
+    if (D.hasControlChars(b.name)) return fail(res, 422, 'bad_chars', '房间名里有控制字符');
     const r = await repo.setRoomName(user.roomId, b.name.trim());
     return json(res, 200, { room: { id: r.id, name: r.name } });
   }));
@@ -489,23 +509,34 @@ async function main() {
     const b = await body(req);
     if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
     if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
-    if (!b.clientId) return fail(res, 422, 'no_client_id', '缺少 clientId');
+    if (!D.validClientId(b.clientId)) return fail(res, 422, 'bad_client_id', 'clientId 要是 1–64 个字符');
     const doors = await repo.openDoors(user.roomId);
     if (doors.some((d) => d.byUser === user.id)) return fail(res, 409, 'door_closed', '关着门不能发消息');
 
     const text = typeof b.text === 'string' ? b.text.trim() : '';
     if (!text) return fail(res, 422, 'empty', '说点什么');
     if (D.len(text) > 2000) return fail(res, 422, 'too_long', '太长了');
+    if (D.hasControlChars(text)) return fail(res, 422, 'bad_chars', '正文里有控制字符');
 
     const dup = await repo.findByClientId(user.roomId, user.id, b.clientId);
     if (dup) return json(res, 200, { message: dup, duplicated: true });
+
+    // 引用：必须在这间房、且没被撤回；指向空气的 quoteId 不许进库（PG 外键会 500）
+    if (!D.validQuoteId(b.quoteId)) return fail(res, 422, 'bad_quote', '引用不合法');
+    let quoteId = null;
+    if (b.quoteId !== undefined && b.quoteId !== null) {
+      quoteId = Number(b.quoteId);
+      const quoted = await repo.findMessage(quoteId);
+      if (!quoted || quoted.roomId !== user.roomId) return fail(res, 422, 'bad_quote', '引用的消息不在这间房');
+      if (quoted.recalledAt) return fail(res, 409, 'quote_recalled', '引用的消息已经撤回');
+    }
 
     const today = D.todayIn(TZ);
     const day = await repo.ensureDay(user.roomId, today);
     const seq = await repo.nextSeq(user.roomId);
     const msg = await repo.insertMessage({
       roomId: user.roomId, dayId: day.id, seq, senderId: user.id, kind: 'text', body: text, clientId: b.clientId,
-      quoteId: b.quoteId || null,
+      quoteId,
     });
     broadcast(user.roomId, { type: 'message', message: msg }, { except: user.id });
     return json(res, 201, { message: msg });
@@ -528,11 +559,17 @@ async function main() {
   }));
 
   on('POST', '/v1/messages/:id/recall', guard(async (req, res, { user, params }) => {
-    const m = await repo.findMessage(Number(params.id));
+    const id = Number(params.id);
+    // 非数字 id 别往下传：PG 的 bigint 转换会 500
+    if (!Number.isSafeInteger(id) || id <= 0) return fail(res, 404, 'no_such_message', '没有这条');
+    const m = await repo.findMessage(id);
     if (!m) return fail(res, 404, 'no_such_message', '没有这条');
-    const done = await repo.recallMessage(Number(params.id), user.id);
+    // 卡片是开门的钥匙：撤掉会让门开在空卡上，PG 的 card_has_body 也会拒绝
+    if (m.kind === 'card') return fail(res, 409, 'cannot_recall_card', '卡片不能撤回');
+    if (m.roomId && m.roomId !== user.roomId) return fail(res, 404, 'no_such_message', '没有这条');
+    const done = await repo.recallMessage(id, user.id);
     if (!done) return fail(res, 409, 'cannot_recall', '超过 2 分钟，或者不是你的');
-    broadcast(user.roomId, { type: 'recall', id: Number(params.id) }, { except: user.id });
+    broadcast(user.roomId, { type: 'recall', id }, { except: user.id });
     return json(res, 200, { ok: true });
   }));
 
@@ -542,6 +579,7 @@ async function main() {
     const line = (b && b.line ? String(b.line) : '').trim();
     if (!line) return fail(res, 422, 'empty_line', '说点什么再关');
     if (D.len(line) > 24) return fail(res, 422, 'line_too_long', '最多 24 字');
+    if (D.hasControlChars(line)) return fail(res, 422, 'bad_chars', '那句话里有控制字符');
     // 已经关着：幂等返回，不再插第二条
     const already = (await repo.openDoors(user.roomId)).find((x) => x.byUser === user.id);
     if (already) {
@@ -560,6 +598,7 @@ async function main() {
     const card = (b && b.card ? String(b.card) : '').trim();
     if (!card) return fail(res, 422, 'no_card', '先写一句');
     if (D.len(card) > 80) return fail(res, 422, 'card_too_long', '卡片最多 80 字');
+    if (D.hasControlChars(card)) return fail(res, 422, 'bad_chars', '卡片里有控制字符');
 
     // 一间房只允许一张「门口卡」（唯一索引 messages_door），插新卡前先把旧的标记为已取走
     await repo.markCardsDelivered(user.roomId, null);
@@ -625,6 +664,7 @@ async function main() {
     const text = (b && b.text ? String(b.text) : '').trim();
     if (!text) return fail(res, 422, 'empty', '写一句');
     if (D.len(text) > 60) return fail(res, 422, 'too_long', '最多 60 字');
+    if (D.hasControlChars(text)) return fail(res, 422, 'bad_chars', '此刻里有控制字符');
     const day = await repo.getDay(user.roomId, params.date);
     if (!day) return fail(res, 404, 'no_day', '没有这一天');
     await repo.putMoment(day.id, user.id, text);

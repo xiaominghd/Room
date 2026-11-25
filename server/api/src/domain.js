@@ -48,9 +48,43 @@ export function len(s) {
   return [...(s || '')].length;
 }
 
-/** 简单校验：房间名 1–12 字 */
+/** 控制字符：Postgres 的 text 不接受 0x00，其它 C0 也没理由出现在正文里。
+ *  换行 / 制表 / 回车放行（客户端可能带过来）。 */
+export function hasControlChars(s) {
+  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(String(s || ''));
+}
+
+/** clientId：客户端生成，1–64 个字符（UUID 36 位；PG 唯一索引单行上限约 2704 字节） */
+export function validClientId(s) {
+  return typeof s === 'string' && s.length >= 1 && len(s) <= 64;
+}
+
+/** quoteId：不引用返回 true；引用则必须是正整数 */
+export function validQuoteId(v) {
+  if (v === undefined || v === null) return true;
+  return Number.isSafeInteger(Number(v)) && Number(v) > 0;
+}
+
+// ---- 默认显示名 ----
+// 房间内名字要唯一（schema 的 users_name 唯一索引）；池子只有 8 个，用完就加序号。
+export const NAME_POOL = ['小满', '青禾', '南风', '白露', '阿灯', '小岛', '北岸', '麦子'];
+
+/** 从池子里挑一个这间房还没人用的名字；round>0 时直接加序号（给唯一冲突重试用） */
+export function pickName(taken = [], round = 0) {
+  const used = new Set((taken || []).map((n) => String(n || '').trim().toLowerCase()));
+  const free = NAME_POOL.filter((n) => !used.has(n.toLowerCase()));
+  if (round === 0 && free.length) return free[Math.floor(Math.random() * free.length)];
+  const base = free[0] || NAME_POOL[0];
+  for (let i = 2 + round; ; i += 1) {
+    const candidate = `${base}${i}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+/** 简单校验：房间名 1–12 字（只接受字符串；数字/对象不该把 trim 打崩） */
 export function validRoomName(name) {
-  const t = (name || '').trim();
+  if (typeof name !== 'string') return false;
+  const t = name.trim();
   return t.length > 0 && len(t) <= 12;
 }
 

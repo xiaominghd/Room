@@ -205,7 +205,11 @@ export async function createPgRepo(connectionString) {
     },
 
     async findMessage(id) {
-      return one(`select id, seq, sender_id as "senderId", recalled_at as "recalledAt" from messages where id=$1`, [id]);
+      return one(
+        `select id, seq, room_id as "roomId", sender_id as "senderId", kind,
+                recalled_at as "recalledAt"
+         from messages where id=$1`, [id]
+      );
     },
     async recallMessage(id, senderId) {
       return one(
