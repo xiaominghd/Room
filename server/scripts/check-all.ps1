@@ -1,4 +1,4 @@
-# 一键自检：把四套测试都跑一遍，只输出结论
+﻿# 一键自检：把四套测试都跑一遍，只输出结论
 #
 # 用法（在仓库根目录，或者任意位置都行）：
 #   powershell -ExecutionPolicy Bypass -File D:\Work\IM\server\scripts\check-all.ps1

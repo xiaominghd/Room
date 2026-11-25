@@ -1,4 +1,4 @@
-﻿# 怎么检验后端逻辑对不对
+# 怎么检验后端逻辑对不对
 
 > 给不写代码的人。核心思路：**不看代码，只看它做出来的事对不对**。
 > 五个办法，从「一条命令」到「让另一个 AI 当裁判」。
@@ -133,7 +133,7 @@ curl.exe -H "authorization: Bearer 你的token" http://127.0.0.1:8080/v1/days/20
 | 发一条空消息 | 被拒（`empty`） |
 | 撤一条 2 分钟前的消息 | 被拒（`cannot_recall`） |
 
-`server/verify.sql` 里已经把「数据库层的 13 条」写好了，`verify-story.ps1` 覆盖了接口层的 6 条。
+`server/verify.sql` 里已经把「数据库层的 11 条约束 + 2 条 purge_day 行为」写好了，`verify-story.ps1` 覆盖了接口层的 6 条。
 
 ---
 
@@ -206,7 +206,7 @@ from days d order by d.day;
 node _design/smoke.js                      # 界面：116 项
 node server/api/test/api.test.js           # 接口：11 项
 powershell -File server/scripts/verify-story.ps1   # 业务规则：18 项
-docker cp server/verify.sql room-db:/tmp/ && docker exec room-db psql -U room -d room -f /tmp/verify.sql   # 约束：13 条
+docker cp server/verify.sql room-db:/tmp/ && docker exec room-db psql -U room -d room -f /tmp/verify.sql   # 约束：11 条 + 2 条行为
 ```
 
 ---

@@ -54,7 +54,18 @@ node test/adversarial.mjs --md test/adversarial.report.md  # 出报告
 ```
 
 不预设标准答案，只检查不变量；发现的问题标 `BUG`。最近一次 21 个探针全部通过（0 BUG，1 条 INFO），
-报告见 [`test/adversarial.report.md`](test/adversarial.report.md)。标「PG」的结论来自 schema 约束推导，未连库实测。
+报告见 [`test/adversarial.report.md`](test/adversarial.report.md)。
+
+### 真库定向验收（必须有 Postgres）
+
+```bash
+cd server && docker compose up -d     # 先起 room-db + room-api
+cd api && node test/pg.check.mjs      # 默认 http://127.0.0.1:8080
+```
+
+11 项：默认名撞车、撤回门卡、脏 `quoteId`、NUL/控制字符、`clientId` 长度、非字符串密码、
+假日期、脏 `after`、注销后的房间、并发关门。这些只有真库能证明（唯一索引、复合外键、UTF-8 编码、
+bigint 转换），内存模式测不出来。
 
 ## 环境变量
 

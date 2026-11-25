@@ -1,4 +1,4 @@
-﻿# 后端环境：从零跑起来
+# 后端环境：从零跑起来
 
 > 给执行的人或 AI。目标：**一条命令起数据库，三条命令验证规则生效**。
 > 依据：`docs/DATA-MODEL.md`（v0.2）、`server/schema.sql`、`server/seed.sql`、`server/verify.sql`。
@@ -12,9 +12,9 @@
 全部做完，应当满足：
 
 1. `docker compose ps` 里 `room-db` 是 **healthy**
-2. `\dt` 能看到 **10 张表**：`rooms users days day_keeps day_cards media messages door_closures day_moments day_marks`
+2. `\dt` 能看到 **11 张表**：`rooms users sessions days day_keeps day_cards media messages door_closures day_moments day_marks`
 3. `seed.sql` 最后那条查询输出 **两行**（同一天、两个人的日记，内容不同）
-4. `verify.sql` 里标了「期望报错」的语句**全部真的报错**（13 条）
+4. `verify.sql` 里标了「期望报错」的语句**全部真的报错**（11 条约束）+ 2 条 `purge_day` 行为断言
 5. 调用 `select purge_day(1, '一句话');` 之后：
    - 这一天有人留 → 原文还在
    - 删掉留的票再调用 → 原文被删、日记留下
@@ -28,7 +28,7 @@
 | `docker compose ps` | `room-db` 健康、`room-api` 起来了 |
 | `\dt` | 11 张表（含 `sessions`） |
 | 种子 | 两行：`2025-10-16 小满 rev=1` / `2025-10-16 阿澄 rev=1` |
-| `verify.sql` | 13 条全部按预期报错；`purge_day` 有人留 → 剩 1 条，没人留 → 剩 0 条 |
+| `verify.sql` | 11 条约束全部按预期报错 + 2 条行为断言；`purge_day` 有人留 → 剩 1 条，没人留 → 剩 0 条 |
 | API 冒烟 | 注册 → 发消息 → 关门（拉 0 条）→ 带卡开门（拉 2 条），数据真的落到 Postgres |
 | 中文 | `你好，Postgres 中文测试` 存进去 16 字 / 30 字节，读回来一字不差 |
 
@@ -186,7 +186,7 @@ docker exec room-db psql -U room -d room -f /tmp/verify.sql
 
 > 不要用 `Get-Content | docker exec -i` 的方式：PowerShell 管道会把中文按 GBK 传进去，SQL 会报语法错。
 
-**expectation**：标了「期望：ERROR」的 13 条，每条都真的报错。
+**expectation**：标了「期望：ERROR」的 11 条，每条都真的报错（另外 2 条是 `purge_day` 的行为断言）。
 逐条对照 `server/verify.sql` 里的注释，重点看：
 
 | 自检 | 应该报什么 |
@@ -280,9 +280,9 @@ docker compose exec db psql -U room -d room -c "select count(*) from messages wh
 2. 用 Docker 起 Postgres 16（server/docker-compose.yml 已准备好）。
    如果 Docker Hub 拉不动，先配 registry-mirrors（见 docs/ENVIRONMENT.md §3）。
 3. 按 docs/ENVIRONMENT.md §5–§8 验收：
-   - 10 张表
+   - 11 张表
    - 种子输出两行内容不同的日记
-   - verify.sql 里 13 条「期望报错」全部报错
+   - verify.sql 里 11 条「期望报错」全部报错
    - purge_day 在「有人留」时不删原文、「没人留」时删原文且留下 rev=21 的日记
 4. 任何一条不通过，先定位是哪条约束/函数的问题，报告行号，不要改文档去迁就实现。
 5. 全部通过后，输出一份「实测结果」，列出每条自检的实际报错信息。
