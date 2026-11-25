@@ -548,3 +548,78 @@ test('默认名：房间内不重名，池子用完加序号', () => {
   assert.equal(hasControlChars('a\u0000'), true);
   assert.equal(hasControlChars('a\nb'), false);
 });
+
+test('feed：after 是脏值 / 负数 / 小数 → 422', async () => {
+  for (const q of ['abc', '-1', '1.5']) {
+    const r = await call('GET', `/v1/feed?after=${q}`);
+    assert.equal(r.status, 422, `after=${q} 应该是 422`);
+    assert.equal(r.body.error.code, 'bad_after');
+  }
+  const empty = await call('GET', '/v1/feed?after=');
+  assert.equal(empty.status, 200);
+});
+
+test('零宽字符不算内容：消息 / 房名 / 门牌 / 此刻', async () => {
+  const zw = '\u200b\u200b\u200b';
+
+  let r = await call('POST', '/v1/messages', { text: zw, clientId: 'zw-msg' });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'empty');
+
+  r = await call('PATCH', '/v1/room', { name: zw });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_name');
+
+  r = await call('POST', '/v1/door/close', { line: zw });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'empty_line');
+
+  // 正常关一次门，再试零宽卡片
+  r = await call('POST', '/v1/door/close', { line: '试零宽' });
+  assert.equal(r.status, 201);
+  r = await call('POST', '/v1/door/knock', { card: zw });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'no_card');
+  r = await call('POST', '/v1/door/knock', { card: '正常卡' });
+  assert.equal(r.status, 201);
+
+  const state = await call('GET', '/v1/room/state');
+  r = await call('PUT', `/v1/days/${state.body.today}/moment`, { text: zw });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'empty');
+});
+
+test('请求体超过 64KB：413', async () => {
+  const r = await fetch(`${base}/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ phone: '13900000001', password: 'x'.repeat(70000) }),
+  });
+  assert.equal(r.status, 413);
+  const data = await r.json();
+  assert.equal(data.error.code, 'body_too_large');
+});
+
+test('日期：2 月 31 日 / 13 月 / 非补零 → 422', async () => {
+  for (const d of ['2026-02-31', '2026-13-45', '2026-2-3']) {
+    const r = await call('GET', `/v1/days/${d}`);
+    assert.equal(r.status, 422, `${d} 应该是 422`);
+    assert.equal(r.body.error.code, 'bad_date');
+  }
+  const keep = await call('POST', '/v1/days/2026-02-31/keep');
+  assert.equal(keep.status, 422);
+});
+
+test('密码：8 个空格不算密码', async () => {
+  const r = await call('POST', '/v1/auth/register', { phone: '13900000031', password: '        ' });
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'weak_password');
+});
+
+test('room/state 的 members 只给 id / 名字 / 位次', async () => {
+  const st = await call('GET', '/v1/room/state');
+  assert.ok(st.body.members.length >= 1);
+  for (const m of st.body.members) {
+    assert.deepEqual(Object.keys(m).sort(), ['id', 'slot', 'username']);
+  }
+});

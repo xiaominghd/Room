@@ -282,7 +282,7 @@ async function main() {
       const accepted = [msg.status === 201, rename.status === 200, close.status === 201].filter(Boolean).length;
       return {
         verdict: accepted ? 'BUG' : 'OK',
-        detail: `消息 ${msg.status}、改房名 ${rename.status}、关门那句 ${close.status}（应被 trim 成空拒绝）`,
+        detail: `消息 ${msg.status}、改房名 ${rename.status}、关门那句 ${close.status}（零宽字符不算内容）`,
       };
     });
 
@@ -292,9 +292,12 @@ async function main() {
       const t0 = Date.now();
       const r = await req('POST', '/v1/auth/login', big);
       const ms = Date.now() - t0;
+      const mb = (Buffer.byteLength(big) / 1048576).toFixed(1);
       return {
         verdict: r.status === 413 ? 'OK' : 'BUG',
-        detail: `${(Buffer.byteLength(big) / 1048576).toFixed(1)}MB 被完整读入并解析，${ms}ms 后返回 ${r.status}（无 413、无大小上限）`,
+        detail: r.status === 413
+          ? `${mb}MB 被 413 挡下（${ms}ms），上限 64KB`
+          : `${mb}MB 被完整读入并解析，${ms}ms 后返回 ${r.status}（无 413、无大小上限）`,
       };
     });
 
@@ -360,8 +363,10 @@ async function main() {
       const r = await req('POST', '/v1/auth/register', { phone, password: '        ' });
       const login = await req('POST', '/v1/auth/login', { phone, password: '        ' });
       return {
-        verdict: r.status === 201 ? 'BUG' : 'OK',
-        detail: `注册 ${r.status}，用 8 个空格登录 ${login.status}（规则只查长度，没有别的要求）`,
+        verdict: r.status === 422 ? 'OK' : 'BUG',
+        detail: r.status === 422
+          ? `注册被拒 ${r.status}/${r.data?.error?.code}（全空白不算密码）；用空格登录 ${login.status}`
+          : `注册 ${r.status}，用 8 个空格登录 ${login.status}`,
       };
     });
 
@@ -393,7 +398,12 @@ async function main() {
           detail: '201，无长度上限；PG 的 messages_client 唯一索引最大约 2704 字节，这条在 PG 上会 500',
         };
       }
-      return { verdict: 'OK', detail: `被拒 ${r.status}/${r.data?.error?.code}（PG 的唯一索引单行上限约 2704 字节）` };
+      return {
+        verdict: 'OK',
+        detail: r.status === 413
+          ? '100KB clientId 先被 64KB 请求体上限挡下（413）；clientId 本身限 1–64 字符'
+          : `被拒 ${r.status}/${r.data?.error?.code}（PG 的唯一索引单行上限约 2704 字节）`,
+      };
     });
 
     // P-18 正文长度边界 2000 / 2001
@@ -452,11 +462,12 @@ async function main() {
         const st = await req('GET', '/v1/room/state', undefined, { tok: regB.data.token, origin });
         const names = (st.data.members || []).map((m) => m.username);
         const stillListed = (st.data.members || []).some((m) => m.deletedAt);
+        // 房间不该再进人：换码要被拦住，否则新人在 PG 上会撞 (room_id, slot)
+        const recode = await req('POST', '/v1/room/recode', undefined, { tok: regB.data.token, origin });
+        const ok = names.length === 1 && recode.status === 409;
         return {
-          verdict: names.length === 2 ? 'BUG' : 'OK',
-          detail: names.length === 2
-            ? `内存：已注销的人仍在 members 里（${names.join('、')}${stillListed ? '，带 deletedAt' : ''}）；PG 过滤 deleted_at，人数会是 1`
-            : `对方只看到 ${names.length} 人（${names.join('、')}）`,
+          verdict: ok ? 'OK' : 'BUG',
+          detail: `对方看到 ${names.length} 人（${names.join('、')}${stillListed ? '，带 deletedAt' : ''}）；换码 ${recode.status}/${recode.data?.error?.code}`,
         };
       } finally {
         srv.kill();

@@ -99,9 +99,21 @@ function json(res, status, body) {
 }
 const fail = (res, status, code, message) => json(res, status, { error: { code, message } });
 
+// 请求体上限：这些接口的正文最大也就几 KB，64KB 足够；再大就该 413，不该整个读进内存
+const MAX_BODY_BYTES = 64 * 1024;
+
 async function body(req) {
   const chunks = [];
-  for await (const c of req) chunks.push(c);
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX_BODY_BYTES) {
+      const e = new Error('请求体太大');
+      e.code = 'body_too_large';
+      throw e;
+    }
+    chunks.push(c);
+  }
   if (!chunks.length) return {};
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -155,6 +167,15 @@ async function main() {
     if (!set) return;
     set.delete(res);
     if (!set.size) streams.delete(uid);
+  };
+  // 会话失效时把这条用户的所有推送连接关掉：不然登出了还能继续收
+  const sseCloseUser = (uid) => {
+    const set = streams.get(uid);
+    if (!set) return;
+    for (const res of set) {
+      try { res.end(); } catch { /* 已经断了 */ }
+    }
+    streams.delete(uid);
   };
   // 给房间里的另一个人推；关门的人不推（这是「关门真的收不到」的投递侧）
   async function broadcast(roomId, event, { except = null, skipClosed = true } = {}) {
@@ -223,6 +244,11 @@ async function main() {
         limit.fail();
         return fail(res, 404, 'no_such_room', '码不对');
       }
+      // 房里有人注销过：位次还占着，再放人进来会撞 (room_id, slot) 唯一索引
+      if (await repo.hasDeletedMember(room.id)) {
+        limit.fail();
+        return fail(res, 409, 'room_closed', '这间房不会再进人了');
+      }
       members = await repo.members(room.id);
       if (members.length >= 2) {
         limit.fail();
@@ -287,6 +313,7 @@ async function main() {
       if (D.isDeletionDue(u.deletionRequestedAt, new Date(), DELETE_AFTER_SECONDS)) {
         await repo.softDeleteUser(u.id);
         await repo.revokeUserSessions(u.id, null);
+        sseCloseUser(u.id);
         return fail(res, 401, 'account_deleted', '这个账号已经注销');
       }
       await repo.cancelDeletion(u.id);
@@ -306,6 +333,7 @@ async function main() {
 
   on('POST', '/v1/auth/logout', guard(async (req, res, { user }) => {
     await repo.revokeSession(user.token);
+    sseCloseUser(user.id); // 登出之后不该再收到任何推送
     return json(res, 200, { ok: true });
   }, { allowMustChange: true }));
 
@@ -435,6 +463,10 @@ async function main() {
       limit.fail();
       return fail(res, 404, 'no_such_room', '码不对');
     }
+    if (await repo.hasDeletedMember(room.id)) {
+      limit.fail();
+      return fail(res, 409, 'room_closed', '这间房不会再进人了');
+    }
     const members = await repo.members(room.id);
     if (members.length >= 2) {
       limit.fail();
@@ -442,7 +474,7 @@ async function main() {
     }
     limit.reset();
     const slot = members.some((m) => m.slot === 1) ? 2 : 1;
-    const wanted = D.validRoomName(b.name) && !D.hasControlChars(b.name) ? b.name.trim() : '';
+    const wanted = D.validRoomName(b.name) && D.visibleText(b.name) && !D.hasControlChars(b.name) ? b.name.trim() : '';
     const u = await joinWithName(user, room.id, slot, members, wanted);
     if (members.length === 1) await repo.setJoinCode(room.id, null); // 满员：码立刻作废
     return json(res, 200, { room: { id: room.id, name: room.name }, me: { id: u.id, name: u.username, slot: u.slot } });
@@ -453,6 +485,7 @@ async function main() {
     if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
     if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
     if (!D.validRoomName(b.name)) return fail(res, 422, 'bad_name', '名字 1–12 字');
+    if (!D.visibleText(b.name)) return fail(res, 422, 'bad_name', '名字 1–12 字');
     if (D.hasControlChars(b.name)) return fail(res, 422, 'bad_chars', '房间名里有控制字符');
     const r = await repo.setRoomName(user.roomId, b.name.trim());
     return json(res, 200, { room: { id: r.id, name: r.name } });
@@ -460,6 +493,10 @@ async function main() {
 
   on('POST', '/v1/room/recode', guard(async (req, res, { user }) => {
     if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
+    // 有人注销过：换码会让人再进来，而位次没释放，最终撞唯一索引
+    if (await repo.hasDeletedMember(user.roomId)) {
+      return fail(res, 409, 'room_closed', '这间房不会再进人了');
+    }
     const members = await repo.members(user.roomId);
     if (members.length >= 2) return fail(res, 409, 'room_full', '满了不能再换码');
     const next = code();
@@ -514,7 +551,7 @@ async function main() {
     if (doors.some((d) => d.byUser === user.id)) return fail(res, 409, 'door_closed', '关着门不能发消息');
 
     const text = typeof b.text === 'string' ? b.text.trim() : '';
-    if (!text) return fail(res, 422, 'empty', '说点什么');
+    if (!text || !D.visibleText(text)) return fail(res, 422, 'empty', '说点什么');
     if (D.len(text) > 2000) return fail(res, 422, 'too_long', '太长了');
     if (D.hasControlChars(text)) return fail(res, 422, 'bad_chars', '正文里有控制字符');
 
@@ -544,7 +581,12 @@ async function main() {
 
   on('GET', '/v1/feed', guard(async (req, res, { user }) => {
     const url = new URL(req.url, 'http://x');
-    const after = Number(url.searchParams.get('after') || 0);
+    const rawAfter = url.searchParams.get('after');
+    const after = rawAfter === null || rawAfter === '' ? 0 : Number(rawAfter);
+    // 脏值别往下传：NaN 会让 maxSeq 变成 null，PG 里还会把 NaN 塞进 bigint
+    if (!Number.isSafeInteger(after) || after < 0) {
+      return fail(res, 422, 'bad_after', 'after 要是非负整数');
+    }
     if (!user.roomId) return json(res, 200, { items: [], maxSeq: 0 });
     const doors = await repo.openDoors(user.roomId);
     if (doors.some((d) => d.byUser === user.id)) {
@@ -577,7 +619,7 @@ async function main() {
   on('POST', '/v1/door/close', guard(async (req, res, { user }) => {
     const b = await body(req);
     const line = (b && b.line ? String(b.line) : '').trim();
-    if (!line) return fail(res, 422, 'empty_line', '说点什么再关');
+    if (!line || !D.visibleText(line)) return fail(res, 422, 'empty_line', '说点什么再关');
     if (D.len(line) > 24) return fail(res, 422, 'line_too_long', '最多 24 字');
     if (D.hasControlChars(line)) return fail(res, 422, 'bad_chars', '那句话里有控制字符');
     // 已经关着：幂等返回，不再插第二条
@@ -596,7 +638,7 @@ async function main() {
     const closed = (await repo.openDoors(user.roomId)).find((x) => x.byUser === user.id);
     if (!closed) return fail(res, 409, 'door_not_closed', '门是开着的');
     const card = (b && b.card ? String(b.card) : '').trim();
-    if (!card) return fail(res, 422, 'no_card', '先写一句');
+    if (!card || !D.visibleText(card)) return fail(res, 422, 'no_card', '先写一句');
     if (D.len(card) > 80) return fail(res, 422, 'card_too_long', '卡片最多 80 字');
     if (D.hasControlChars(card)) return fail(res, 422, 'bad_chars', '卡片里有控制字符');
 
@@ -619,7 +661,7 @@ async function main() {
   on('GET', '/v1/days/:date', guard(async (req, res, { user, params }) => {
     if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
     const date = params.date;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
+    if (!D.validDate(date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
     const day = await repo.getDay(user.roomId, date);
     if (!day) return json(res, 200, { date, exists: false });
     const age = D.ageDays(date, D.todayIn(TZ));
@@ -641,6 +683,7 @@ async function main() {
 
   on('POST', '/v1/days/:date/keep', guard(async (req, res, { user, params }) => {
     const date = params.date;
+    if (!D.validDate(date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
     const age = D.ageDays(date, D.todayIn(TZ));
     if (!D.canKeep(age)) return fail(res, 409, 'window_closed', '这一天现在不能留');
     const day = await repo.getDay(user.roomId, date);
@@ -651,6 +694,7 @@ async function main() {
 
   on('DELETE', '/v1/days/:date/keep', guard(async (req, res, { user, params }) => {
     const date = params.date;
+    if (!D.validDate(date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
     const age = D.ageDays(date, D.todayIn(TZ));
     if (!D.canUnkeep(age)) return fail(res, 409, 'locked', '第 21 天后就锁定了');
     const day = await repo.getDay(user.roomId, date);
@@ -662,9 +706,10 @@ async function main() {
   on('PUT', '/v1/days/:date/moment', guard(async (req, res, { user, params }) => {
     const b = await body(req);
     const text = (b && b.text ? String(b.text) : '').trim();
-    if (!text) return fail(res, 422, 'empty', '写一句');
+    if (!text || !D.visibleText(text)) return fail(res, 422, 'empty', '写一句');
     if (D.len(text) > 60) return fail(res, 422, 'too_long', '最多 60 字');
     if (D.hasControlChars(text)) return fail(res, 422, 'bad_chars', '此刻里有控制字符');
+    if (!D.validDate(params.date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
     const day = await repo.getDay(user.roomId, params.date);
     if (!day) return fail(res, 404, 'no_day', '没有这一天');
     await repo.putMoment(day.id, user.id, text);
@@ -679,6 +724,10 @@ async function main() {
         return res.end();
       }
       const url = new URL(req.url, 'http://x');
+      // 先看声明的长度：大包直接 413，不读、不解析
+      if (Number(req.headers['content-length'] || 0) > MAX_BODY_BYTES) {
+        return fail(res, 413, 'body_too_large', '请求体太大');
+      }
       for (const r of routes) {
         if (r.method !== req.method) continue;
         const m = r.re.exec(url.pathname);
@@ -689,6 +738,7 @@ async function main() {
       }
       return fail(res, 404, 'not_found', '没有这个接口');
     } catch (e) {
+      if (e && e.code === 'body_too_large') return fail(res, 413, 'body_too_large', '请求体太大');
       console.error('[api]', e);
       return fail(res, 500, 'internal', '服务器出错了');
     }
@@ -703,6 +753,7 @@ async function main() {
       for (const u of due) {
         await repo.softDeleteUser(u.id);
         await repo.revokeUserSessions(u.id, null);
+        sseCloseUser(u.id);
         console.log(`[api] 已执行注销：${u.id}`);
       }
     } catch (e) {

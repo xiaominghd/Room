@@ -54,6 +54,23 @@ export function hasControlChars(s) {
   return /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(String(s || ''));
 }
 
+// 零宽字符、方向控制符、BOM：trim() 不认它们，但它们「看起来什么都没有」
+const ZERO_WIDTH = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g;
+
+/** 去掉零宽字符后还剩什么：只剩这些字符等于没说 */
+export function visibleText(s) {
+  return String(s || '').replace(ZERO_WIDTH, '').trim();
+}
+
+/** 真实存在的日历日：不接受 2026-02-31 / 2026-13-45 */
+export function validDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  if (y < 1970 || y > 9999) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 /** clientId：客户端生成，1–64 个字符（UUID 36 位；PG 唯一索引单行上限约 2704 字节） */
 export function validClientId(s) {
   return typeof s === 'string' && s.length >= 1 && len(s) <= 64;
@@ -98,9 +115,9 @@ export function validPhone(p) {
   return /^1[3-9]\d{9}$/.test(p || '');
 }
 
-/** 密码至少 8 位 */
+/** 密码至少 8 位，且不能全是空白 */
 export function validPassword(p) {
-  return typeof p === 'string' && len(p) >= 8;
+  return typeof p === 'string' && len(p) >= 8 && /\S/.test(p);
 }
 
 // ---- 账号：注销冷却 ----

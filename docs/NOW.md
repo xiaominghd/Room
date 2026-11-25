@@ -41,8 +41,8 @@
 | API | 22 个路由，零依赖启动（无库时走内存模式） |
 | 实时推送 | SSE，实测 350ms 内到达 |
 | 容器 | `docker-compose.yml`：`room-db` + `room-api`，实测端到端通过 |
-| 单测 | `server/api/test/api.test.js` 29 项 |
-| 功能 / 对抗测试 | 42 条黑盒用例 + 21 个对抗探针；对抗测试找出 14 个问题，已修掉 6 个 500 类，剩 8 个（见 `server/api/test/*.report.md`） |
+| 单测 | `server/api/test/api.test.js` 35 项 |
+| 功能 / 对抗测试 | 42 条黑盒用例 + 21 个对抗探针；14 个问题已全部修复，对抗探针 0 BUG（见 `server/api/test/*.report.md`） |
 | 账号与会话 | 改密 / 换手机号 / 注销（7 天冷却，登录即撤销，到期自动执行）/ 单设备顶号 / 登录限流 / 临时密码强制改密（2026-11-25 补） |
 | 业务规则验收 | `server/scripts/verify-story.ps1` 18 项 |
 | 假人 | `server/scripts/partner.mjs`：命令行扮演第二个人 |

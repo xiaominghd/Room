@@ -155,7 +155,13 @@ export function createMemoryRepo() {
       return r;
     },
     async members(rid) {
-      return db.users.filter((u) => u.roomId === rid);
+      // 只给房间需要的三个字段：整个 user 对象里有 passwordHash / phone，绝不能吐给客户端
+      return db.users
+        .filter((u) => u.roomId === rid && !u.deletedAt)
+        .map((u) => ({ id: u.id, username: u.username, slot: u.slot }));
+    },
+    async hasDeletedMember(rid) {
+      return db.users.some((u) => u.roomId === rid && u.deletedAt);
     },
     async nextSeq(rid) {
       const r = db.rooms.find((x) => x.id === rid);

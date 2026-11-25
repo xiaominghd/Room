@@ -167,6 +167,12 @@ export async function createPgRepo(connectionString) {
          where room_id=$1 and deleted_at is null order by slot`, [rid]
       );
     },
+    async hasDeletedMember(rid) {
+      const row = await one(
+        `select exists (select 1 from users where room_id=$1 and deleted_at is not null) as "has"`, [rid]
+      );
+      return !!(row && row.has);
+    },
     async nextSeq(rid) {
       const row = await one(`update rooms set seq_counter = seq_counter + 1 where id=$1 returning seq_counter as s`, [rid]);
       return row.s;
