@@ -1,4 +1,4 @@
-﻿# 一键自检：把四套测试都跑一遍，只输出结论
+# 一键自检：把四套测试都跑一遍，只输出结论
 #
 # 用法（在仓库根目录，或者任意位置都行）：
 #   powershell -ExecutionPolicy Bypass -File D:\Work\IM\server\scripts\check-all.ps1
@@ -24,7 +24,7 @@ Line '界面交互' $smokeOk "$smokeCount 项"
 Write-Host '2/4 接口…' -ForegroundColor Cyan
 Push-Location "$root\server\api"
 $api = node test/api.test.js 2>&1 | Out-String
-$apiOk = $api -match 'pass 11' -or ($api -match 'pass (\d+)' -and $api -notmatch 'fail [1-9]')
+$apiOk = ($api -match 'pass (\d+)') -and ($api -notmatch 'fail [1-9]')
 $apiPass = if ($api -match 'pass (\d+)') { $Matches[1] } else { '?' }
 $apiFail = if ($api -match 'fail (\d+)') { $Matches[1] } else { '?' }
 Line '接口逻辑' ($apiFail -eq '0') "$apiPass 通过 / $apiFail 失败"

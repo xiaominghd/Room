@@ -1,4 +1,4 @@
-﻿// 内存实现：把 Repo 的每个方法用数组做一遍。
+// 内存实现：把 Repo 的每个方法用数组做一遍。
 // 用途：本地跑测试、演示；不落盘，重启就没了。
 import { randomUUID } from 'node:crypto';
 
@@ -23,12 +23,18 @@ export function createMemoryRepo() {
 
     // ---- 账号 ----
     async createUser({ phone, passwordHash }) {
-      const u = { id: id(), phone, passwordHash, roomId: null, slot: null, username: null, lastSeenSeq: 0, createdAt: Date.now() };
+      const u = {
+        id: id(), phone, passwordHash, roomId: null, slot: null, username: null, lastSeenSeq: 0,
+        mustChangePassword: false, tempPasswordExpiresAt: null,
+        deletionRequestedAt: null, deletedAt: null,
+        createdAt: Date.now(),
+      };
       db.users.push(u);
       return u;
     },
     async findUserByPhone(phone) {
-      return db.users.find((u) => u.phone === phone) || null;
+      // 注销之后手机号已经释放（null），这里天然查不到
+      return db.users.find((u) => u.phone === phone && !u.deletedAt) || null;
     },
     async findUserById(uid) {
       return db.users.find((u) => u.id === uid) || null;
@@ -50,6 +56,10 @@ export function createMemoryRepo() {
 
     // ---- 会话 ----
     async createSession(uid, token) {
+      // 单设备：新登录顶掉旧会话（PG 靠 sessions_one_active 保证，这里手动对齐）
+      for (const s of db.sessions) {
+        if (s.userId === uid && !s.revokedAt) s.revokedAt = Date.now();
+      }
       db.sessions.push({ token, userId: uid, revokedAt: null });
       return token;
     },
@@ -60,6 +70,66 @@ export function createMemoryRepo() {
     async revokeSession(token) {
       const s = db.sessions.find((x) => x.token === token);
       if (s) s.revokedAt = Date.now();
+    },
+    async revokeUserSessions(uid, exceptToken = null) {
+      for (const s of db.sessions) {
+        if (s.userId === uid && !s.revokedAt && s.token !== exceptToken) s.revokedAt = Date.now();
+      }
+      return true;
+    },
+
+    // ---- 凭证 / 改密 ----
+    async getPasswordHash(uid) {
+      const u = db.users.find((x) => x.id === uid);
+      if (!u) return null;
+      return {
+        passwordHash: u.passwordHash,
+        mustChangePassword: !!u.mustChangePassword,
+        tempPasswordExpiresAt: u.tempPasswordExpiresAt || null,
+      };
+    },
+    async setTempPassword(uid, passwordHash, expiresAt) {
+      const u = db.users.find((x) => x.id === uid);
+      Object.assign(u, { passwordHash, mustChangePassword: true, tempPasswordExpiresAt: expiresAt });
+      return u;
+    },
+    async updatePassword(uid, passwordHash) {
+      const u = db.users.find((x) => x.id === uid);
+      Object.assign(u, { passwordHash, mustChangePassword: false, tempPasswordExpiresAt: null });
+      return u;
+    },
+    async setPhone(uid, phone) {
+      const u = db.users.find((x) => x.id === uid);
+      if (db.users.some((x) => x.id !== uid && x.phone === phone)) throw new Error('phone_taken');
+      u.phone = phone;
+      return u;
+    },
+
+    // ---- 注销（7 天冷却）----
+    async requestDeletion(uid, at = new Date()) {
+      const u = db.users.find((x) => x.id === uid);
+      if (!u.deletionRequestedAt) u.deletionRequestedAt = at;
+      return u.deletionRequestedAt;
+    },
+    async cancelDeletion(uid) {
+      const u = db.users.find((x) => x.id === uid);
+      u.deletionRequestedAt = null;
+      return true;
+    },
+    async dueDeletions(cutoff) {
+      return db.users.filter(
+        (u) => u.deletionRequestedAt && !u.deletedAt && new Date(u.deletionRequestedAt) <= new Date(cutoff),
+      );
+    },
+    async softDeleteUser(uid) {
+      const u = db.users.find((x) => x.id === uid);
+      if (!u || u.deletedAt) return false;
+      // 按 schema 的约定：清凭证、留名字与房间位次（共同相册只读留给对方）
+      Object.assign(u, {
+        phone: null, passwordHash: '', tempPasswordExpiresAt: null,
+        mustChangePassword: false, deletedAt: new Date(),
+      });
+      return true;
     },
 
     // ---- 房间 ----

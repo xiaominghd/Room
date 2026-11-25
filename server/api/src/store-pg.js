@@ -1,4 +1,4 @@
-﻿// Postgres 实现：语句和 server/schema.sql 对得上。
+// Postgres 实现：语句和 server/schema.sql 对得上。
 // 需要 `npm i pg`；没有装也能启动（打不开就报一句清楚的话）。
 const q = (text, values) => ({ text, values });
 
@@ -28,13 +28,18 @@ export async function createPgRepo(connectionString) {
     },
     async findUserByPhone(phone) {
       return one(
-        `select id, phone, password_hash as "passwordHash", room_id as "roomId", slot, username
-         from users where phone = $1`, [phone]
+        `select id, phone, password_hash as "passwordHash", room_id as "roomId", slot, username,
+                deleted_at as "deletedAt", must_change_password as "mustChangePassword",
+                deletion_requested_at as "deletionRequestedAt"
+         from users where phone = $1 and deleted_at is null`, [phone]
       );
     },
     async findUserById(uid) {
       return one(
-        `select id, phone, room_id as "roomId", slot, username, deleted_at as "deletedAt"
+        `select id, phone, room_id as "roomId", slot, username, deleted_at as "deletedAt",
+                must_change_password as "mustChangePassword",
+                deletion_requested_at as "deletionRequestedAt",
+                temp_password_expires_at as "tempPasswordExpiresAt"
          from users where id = $1`, [uid]
       );
     },
@@ -68,6 +73,67 @@ export async function createPgRepo(connectionString) {
     },
     async revokeSession(token) {
       await pool.query(`update sessions set revoked_at=now() where token=$1`, [token]);
+    },
+    async revokeUserSessions(uid, exceptToken = null) {
+      await pool.query(
+        `update sessions set revoked_at=now()
+         where user_id=$1 and revoked_at is null and ($2::text is null or token <> $2)`,
+        [uid, exceptToken]
+      );
+      return true;
+    },
+
+    // ---- 凭证 / 改密 ----
+    async getPasswordHash(uid) {
+      return one(
+        `select password_hash as "passwordHash", must_change_password as "mustChangePassword",
+                temp_password_expires_at as "tempPasswordExpiresAt"
+         from users where id=$1`, [uid]
+      );
+    },
+    async setTempPassword(uid, passwordHash, expiresAt) {
+      return one(
+        `update users set password_hash=$2, must_change_password=true, temp_password_expires_at=$3
+         where id=$1 returning id`, [uid, passwordHash, expiresAt]
+      );
+    },
+    async updatePassword(uid, passwordHash) {
+      return one(
+        `update users set password_hash=$2, must_change_password=false, temp_password_expires_at=null
+         where id=$1 returning id`, [uid, passwordHash]
+      );
+    },
+    async setPhone(uid, phone) {
+      return one(`update users set phone=$2 where id=$1 returning id, phone`, [uid, phone]);
+    },
+
+    // ---- 注销（7 天冷却）----
+    async requestDeletion(uid, at = new Date()) {
+      const row = await one(
+        `update users set deletion_requested_at = coalesce(deletion_requested_at, $2)
+         where id=$1 returning deletion_requested_at as "requestedAt"`, [uid, at]
+      );
+      return row && row.requestedAt;
+    },
+    async cancelDeletion(uid) {
+      await pool.query(`update users set deletion_requested_at=null where id=$1`, [uid]);
+      return true;
+    },
+    async dueDeletions(cutoff) {
+      return many(
+        `select id, username from users
+         where deletion_requested_at is not null and deletion_requested_at <= $1 and deleted_at is null`,
+        [cutoff]
+      );
+    },
+    async softDeleteUser(uid) {
+      // 清凭证、留名字与房间位次：共同相册只读留给对方
+      const row = await one(
+        `update users set phone=null, password_hash='', temp_password_expires_at=null,
+                must_change_password=false, deleted_at=now()
+         where id=$1 and deleted_at is null returning id`, [uid]
+      );
+      return !!row;
     },
 
     // ---- 房间 ----

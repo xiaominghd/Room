@@ -1,4 +1,4 @@
-﻿// 接口测试：用内存实现，不需要数据库。
+// 接口测试：用内存实现，不需要数据库。
 // 跑法：cd server/api && node --test test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,12 +10,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
 const PORT = 18080;
 const base = `http://127.0.0.1:${PORT}`;
+const ADMIN = 'test-admin-token';
 
 let child;
 let token = '';
 
-const call = async (method, p, body, tok = token) => {
-  const r = await fetch(base + p, {
+const callAt = async (origin, method, p, body, tok = '') => {
+  const r = await fetch(origin + p, {
     method,
     headers: {
       'content-type': 'application/json',
@@ -25,23 +26,28 @@ const call = async (method, p, body, tok = token) => {
   });
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
+const call = (method, p, body, tok = token) => callAt(base, method, p, body, tok);
 
-test.before(async () => {
-  child = spawn(process.execPath, ['src/server.js'], {
+async function startServer(port, env = {}) {
+  const c = spawn(process.execPath, ['src/server.js'], {
     cwd: root,
-    env: { ...process.env, PORT: String(PORT), DATABASE_URL: '' },
+    env: { ...process.env, PORT: String(port), DATABASE_URL: '', ...env },
     stdio: 'ignore',
   });
-  // 等端口起来
   for (let i = 0; i < 50; i += 1) {
     try {
-      await fetch(base + '/v1/room/state');
-      return;
+      await fetch(`http://127.0.0.1:${port}/v1/room/state`);
+      return c;
     } catch {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
-  throw new Error('服务没起来');
+  c.kill();
+  throw new Error(`服务没起来：${port}`);
+}
+
+test.before(async () => {
+  child = await startServer(PORT, { ROOM_ADMIN_TOKEN: ADMIN });
 });
 
 test.after(() => child && child.kill());
@@ -213,4 +219,226 @@ test('此刻：空的不行，写了能读到', async () => {
   const day = await call('GET', `/v1/days/${today}`);
   assert.equal(day.body.moments.length, 1);
   assert.equal(day.body.moments[0].text, '今天还行');
+});
+
+// ---------------------------------------------------------------------------
+// 账号与会话：改密 / 换号 / 注销 / 单设备 / 限流 / 临时密码
+// ---------------------------------------------------------------------------
+
+test('准入：码不对时不该留下半成品账号', async () => {
+  const bad = await call('POST', '/v1/auth/register', {
+    phone: '13900000020', password: 'password-x', code: 'ZZZZZZ',
+  });
+  assert.equal(bad.status, 404);
+  assert.equal(bad.body.error.code, 'no_such_room');
+
+  // 同一个号还能正常注册（说明上一步没有把号占掉）
+  const ok = await call('POST', '/v1/auth/register', { phone: '13900000020', password: 'password-x' });
+  assert.equal(ok.status, 201);
+  assert.ok(ok.body.room.joinCode);
+});
+
+test('改密码：旧密码要验、新密码要够长、不能和原来一样', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000001', password: 'password-a' });
+  assert.equal(reg.status, 201);
+  const t = reg.body.token;
+
+  let r = await call('POST', '/v1/auth/password', { oldPassword: 'nope', newPassword: 'password-b' }, t);
+  assert.equal(r.status, 401);
+  assert.equal(r.body.error.code, 'bad_credential');
+
+  r = await call('POST', '/v1/auth/password', { oldPassword: 'password-a', newPassword: '123' }, t);
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'weak_password');
+
+  r = await call('POST', '/v1/auth/password', { oldPassword: 'password-a', newPassword: 'password-a' }, t);
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'same_password');
+
+  r = await call('POST', '/v1/auth/password', { oldPassword: 'password-a', newPassword: 'password-b' }, t);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+});
+
+test('改密码之后：旧密码登不上，新密码可以', async () => {
+  const old = await call('POST', '/v1/auth/login', { phone: '13900000001', password: 'password-a' });
+  assert.equal(old.status, 401);
+
+  const fresh = await call('POST', '/v1/auth/login', { phone: '13900000001', password: 'password-b' });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.body.mustChangePassword, false);
+});
+
+test('单设备：新登录把旧 token 顶掉', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000002', password: 'password-c' });
+  const first = reg.body.token;
+  const again = await call('POST', '/v1/auth/login', { phone: '13900000002', password: 'password-c' });
+  const second = again.body.token;
+
+  const stale = await call('GET', '/v1/room/state', null, first);
+  assert.equal(stale.status, 401);
+  const live = await call('GET', '/v1/room/state', null, second);
+  assert.equal(live.status, 200);
+});
+
+test('换手机号：密码要验、号码不能重、旧号立刻释放', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000003', password: 'password-d' });
+  const t = reg.body.token;
+
+  let r = await call('POST', '/v1/auth/phone', { password: 'wrong', phone: '13900000004' }, t);
+  assert.equal(r.status, 401);
+
+  r = await call('POST', '/v1/auth/phone', { password: 'password-d', phone: '123' }, t);
+  assert.equal(r.status, 422);
+  assert.equal(r.body.error.code, 'bad_phone');
+
+  // 13900000001 已经在上面的用例里注册过
+  r = await call('POST', '/v1/auth/phone', { password: 'password-d', phone: '13900000001' }, t);
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.code, 'phone_taken');
+
+  r = await call('POST', '/v1/auth/phone', { password: 'password-d', phone: '13900000004' }, t);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.phone, '139****0004');
+
+  const oldPhone = await call('POST', '/v1/auth/login', { phone: '13900000003', password: 'password-d' });
+  assert.equal(oldPhone.status, 401);
+  const newPhone = await call('POST', '/v1/auth/login', { phone: '13900000004', password: 'password-d' });
+  assert.equal(newPhone.status, 200);
+});
+
+test('注销：要先验密码；申请后有 7 天，可以撤销', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000005', password: 'password-e' });
+  const t = reg.body.token;
+
+  let r = await call('POST', '/v1/auth/delete', { password: 'wrong' }, t);
+  assert.equal(r.status, 401);
+
+  r = await call('POST', '/v1/auth/delete', { password: 'password-e' }, t);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.deletion.daysLeft, 7);
+  const requestedAt = r.body.deletion.requestedAt;
+
+  let state = await call('GET', '/v1/room/state', null, t);
+  assert.ok(state.body.account.deletion, '状态里应该能看到待注销');
+  assert.equal(state.body.account.deletion.daysLeft, 7);
+
+  // 再点一次不会重新计时
+  const again = await call('POST', '/v1/auth/delete', { password: 'password-e' }, t);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.deletion.requestedAt, requestedAt);
+
+  const cancel = await call('POST', '/v1/auth/delete/cancel', null, t);
+  assert.equal(cancel.status, 200);
+
+  state = await call('GET', '/v1/room/state', null, t);
+  assert.equal(state.body.account.deletion, null);
+
+  const twice = await call('POST', '/v1/auth/delete/cancel', null, t);
+  assert.equal(twice.status, 409);
+  assert.equal(twice.body.error.code, 'not_requested');
+});
+
+test('注销冷却期内登录一次就撤销', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000006', password: 'password-f' });
+  const t = reg.body.token;
+  const del = await call('POST', '/v1/auth/delete', { password: 'password-f' }, t);
+  assert.equal(del.status, 200);
+
+  const login = await call('POST', '/v1/auth/login', { phone: '13900000006', password: 'password-f' });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.deletionCancelled, true);
+
+  const state = await call('GET', '/v1/room/state', null, login.body.token);
+  assert.equal(state.body.account.deletion, null);
+});
+
+test('登录限流：连续试错会被拦住', async () => {
+  await call('POST', '/v1/auth/register', { phone: '13900000008', password: 'password-g' });
+  for (let i = 0; i < 5; i += 1) {
+    const r = await call('POST', '/v1/auth/login', { phone: '13900000008', password: 'wrong-pass' });
+    assert.equal(r.status, 401);
+  }
+  const blocked = await call('POST', '/v1/auth/login', { phone: '13900000008', password: 'wrong-pass' });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.error.code, 'too_many_attempts');
+
+  // 密码对了也先等冷却结束（不然等于没拦）
+  const right = await call('POST', '/v1/auth/login', { phone: '13900000008', password: 'password-g' });
+  assert.equal(right.status, 429);
+});
+
+test('临时密码：先强制改密，改完才能用其它接口', async () => {
+  await call('POST', '/v1/auth/register', { phone: '13900000009', password: 'password-h' });
+
+  const noToken = await call('POST', '/v1/admin/temp-password', { phone: '13900000009' });
+  assert.equal(noToken.status, 401);
+
+  const r = await fetch(`${base}/v1/admin/temp-password`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-admin-token': ADMIN },
+    body: JSON.stringify({ phone: '13900000009' }),
+  });
+  assert.equal(r.status, 200);
+  const issued = await r.json();
+  assert.match(issued.tempPassword, /^\d{8}$/);
+
+  const login = await call('POST', '/v1/auth/login', { phone: '13900000009', password: issued.tempPassword });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.mustChangePassword, true);
+  const t = login.body.token;
+
+  const blocked = await call('GET', '/v1/room/state', null, t);
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.body.error.code, 'must_change_password');
+
+  const changed = await call('POST', '/v1/auth/password', {
+    oldPassword: issued.tempPassword, newPassword: 'password-h2',
+  }, t);
+  assert.equal(changed.status, 200);
+
+  const state = await call('GET', '/v1/room/state', null, t);
+  assert.equal(state.status, 200);
+  assert.equal(state.body.account.mustChangePassword, false);
+
+  // 临时密码是一次性的
+  const tempAgain = await call('POST', '/v1/auth/login', { phone: '13900000009', password: issued.tempPassword });
+  assert.equal(tempAgain.status, 401);
+  const real = await call('POST', '/v1/auth/login', { phone: '13900000009', password: 'password-h2' });
+  assert.equal(real.status, 200);
+});
+
+test('注销到期：账号真被删掉，手机号释放出来', async () => {
+  const port = 18081;
+  const origin = `http://127.0.0.1:${port}`;
+  const slow = await startServer(port, { ACCOUNT_DELETE_SECONDS: '1' });
+  try {
+    const reg = await callAt(origin, 'POST', '/v1/auth/register', { phone: '13900000007', password: 'password-i' });
+    assert.equal(reg.status, 201);
+    const t = reg.body.token;
+
+    const del = await callAt(origin, 'POST', '/v1/auth/delete', { password: 'password-i' }, t);
+    assert.equal(del.status, 200);
+
+    await new Promise((r) => setTimeout(r, 1500));
+
+    // 冷却期过了：登录直接执行注销
+    const login = await callAt(origin, 'POST', '/v1/auth/login', { phone: '13900000007', password: 'password-i' });
+    assert.equal(login.status, 401);
+    assert.equal(login.body.error.code, 'account_deleted');
+
+    // 旧 token 不再认
+    const stale = await callAt(origin, 'GET', '/v1/room/state', null, t);
+    assert.equal(stale.status, 401);
+
+    // 手机号已经释放
+    const reuse = await callAt(origin, 'POST', '/v1/auth/register', { phone: '13900000007', password: 'password-j' });
+    assert.equal(reuse.status, 201);
+
+    // 没设 ROOM_ADMIN_TOKEN 的实例：发临时密码的接口等于不存在
+    const admin = await callAt(origin, 'POST', '/v1/admin/temp-password', { phone: '13900000007' });
+    assert.equal(admin.status, 404);
+  } finally {
+    slow.kill();
+  }
 });

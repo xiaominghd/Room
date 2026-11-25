@@ -31,6 +31,10 @@ services:
       PORT: 8080
       ROOM_TZ: Asia/Shanghai
       TZ: Asia/Shanghai
+      # 不设 = 没有「发临时密码」这个接口；要用就在 .env 里填一串随机口令
+      ROOM_ADMIN_TOKEN: ${ROOM_ADMIN_TOKEN:-}
+      # 注销冷却（秒）；默认 7 天，测试时可以在 .env 里压小
+      ACCOUNT_DELETE_SECONDS: ${ACCOUNT_DELETE_SECONDS:-604800}
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:

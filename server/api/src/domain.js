@@ -68,3 +68,36 @@ export function validPhone(p) {
 export function validPassword(p) {
   return typeof p === 'string' && len(p) >= 8;
 }
+
+// ---- 账号：注销冷却 ----
+// 注销不是立刻执行：申请之后 7 天内登录一次就能撤销，7 天后才真正删掉身份。
+export const DELETE_AFTER_SECONDS = 7 * 24 * 60 * 60;
+export const TEMP_PASSWORD_HOURS = 24;
+
+/** 申请注销之后，什么时候执行 */
+export function deletionDeadline(requestedAt, seconds = DELETE_AFTER_SECONDS) {
+  return new Date(new Date(requestedAt).getTime() + seconds * 1000);
+}
+
+/** 到点没有：到点就该删 */
+export function isDeletionDue(requestedAt, now = new Date(), seconds = DELETE_AFTER_SECONDS) {
+  if (!requestedAt) return false;
+  return new Date(requestedAt).getTime() + seconds * 1000 <= now.getTime();
+}
+
+/** 还剩几天（向上取整，到点给 0） */
+export function deletionDaysLeft(requestedAt, now = new Date(), seconds = DELETE_AFTER_SECONDS) {
+  const ms = new Date(requestedAt).getTime() + seconds * 1000 - now.getTime();
+  return ms <= 0 ? 0 : Math.ceil(ms / 86400000);
+}
+
+/** 临时密码什么时候过期 */
+export function tempPasswordExpiry(now = new Date(), hours = TEMP_PASSWORD_HOURS) {
+  return new Date(now.getTime() + hours * 3600 * 1000);
+}
+
+/** 手机号打码：138****8000（只在返回值里用，不落库） */
+export function maskPhone(p) {
+  const s = String(p || '');
+  return s.length === 11 ? `${s.slice(0, 3)}****${s.slice(7)}` : s;
+}

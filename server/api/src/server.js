@@ -1,14 +1,23 @@
-﻿// HTTP 服务：零依赖，路由用一张表。
+// HTTP 服务：零依赖，路由用一张表。
 // 只做骨架：注册 / 登录 / 进房 / 发消息 / 补拉 / 对齐 / 门 / 留 / 此刻。
 // 没做的：AI、推送、导出、看图取址、特别记忆（下一版补）。
 import http from 'node:http';
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createMemoryRepo } from './store-memory.js';
 import * as D from './domain.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const TZ = process.env.ROOM_TZ || 'Asia/Shanghai';
 const DB_URL = process.env.DATABASE_URL || '';
+// 注销冷却：默认 7 天；测试与运维可以用环境变量改（见 README）
+const deleteSeconds = Number(process.env.ACCOUNT_DELETE_SECONDS);
+const DELETE_AFTER_SECONDS = Number.isFinite(deleteSeconds) && deleteSeconds > 0
+  ? deleteSeconds
+  : D.DELETE_AFTER_SECONDS;
+// 临时密码只能由运维用这条口令发；不设就相当于没有这个接口
+const ADMIN_TOKEN = process.env.ROOM_ADMIN_TOKEN || '';
+const LOGIN_LIMIT = { attempts: 5, windowMs: 15 * 60 * 1000 };
+const JOIN_LIMIT = { attempts: 10, windowMs: 60 * 60 * 1000 };
 
 const newToken = () => randomBytes(24).toString('hex');
 const hash = (pw) => {
@@ -32,6 +41,47 @@ const name = () => {
   const pool = ['小满', '青禾', '南风', '白露', '阿灯', '小岛', '北岸', '麦子'];
   return pool[Math.floor(Math.random() * pool.length)];
 };
+const tempPassword = () => String(randomInt(10000000, 100000000)); // 8 位数字
+const safeEqual = (a, b) => {
+  const x = Buffer.from(String(a || ''));
+  const y = Buffer.from(String(b || ''));
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+// 进程内计数器：单实例够用；重启清零。
+// 登录按手机号计，进房按账号计——不是为了挡死谁，是为了让「试码」变成一件很慢的事。
+const buckets = new Map();
+function limiter(key, { attempts, windowMs }) {
+  const now = () => Date.now();
+  const read = () => {
+    const b = buckets.get(key);
+    if (b && now() - b.start >= windowMs) {
+      buckets.delete(key);
+      return null;
+    }
+    return b || null;
+  };
+  return {
+    /** 还要等多少秒才解封；0 = 没封 */
+    blocked() {
+      const b = read();
+      if (!b || b.count < attempts) return 0;
+      return Math.max(1, Math.ceil((b.start + windowMs - now()) / 1000));
+    },
+    fail() {
+      let b = read();
+      if (!b) {
+        b = { start: now(), count: 0 };
+        buckets.set(key, b);
+      }
+      b.count += 1;
+      return b.count;
+    },
+    reset() {
+      buckets.delete(key);
+    },
+  };
+}
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -119,37 +169,63 @@ async function main() {
     const s = await repo.findSession(token);
     if (!s) return null;
     const u = await repo.findUserById(s.userId);
+    if (!u || u.deletedAt) return null; // 注销之后，旧会话一律不认
     return u ? { ...u, token } : null;
   }
-  const guard = (h) => async (req, res, ctx) => {
+  const guard = (h, { allowMustChange = false } = {}) => async (req, res, ctx) => {
     const u = await me(req);
     if (!u) return fail(res, 401, 'unauthorized', '先登录');
+    // 临时密码登录后只有一条路：先把密码改掉
+    if (u.mustChangePassword && !allowMustChange) {
+      return fail(res, 403, 'must_change_password', '先改密码');
+    }
     return h(req, res, { ...ctx, user: u });
   };
 
   // ---- 注册 / 登录 ----
-  on('POST', '/v1/auth/register', async (req, res, { params }) => {
+  on('POST', '/v1/auth/register', async (req, res) => {
     const b = await body(req);
     if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
     if (!D.validPhone(b.phone)) return fail(res, 422, 'bad_phone', '手机号不对');
     if (!D.validPassword(b.password)) return fail(res, 422, 'weak_password', '密码至少 8 位');
     if (await repo.findUserByPhone(b.phone)) return fail(res, 409, 'phone_taken', '这个手机号注册过');
 
+    // 先验房间码，再建账号：码不对不该留下一个没有房间的半成品账号
+    const wantJoin = String(b.code || '').trim().toUpperCase();
+    let room = null;
+    let members = [];
+    if (wantJoin) {
+      const limit = limiter(`register-code:${req.socket.remoteAddress || 'unknown'}`, JOIN_LIMIT);
+      const wait = limit.blocked();
+      if (wait) {
+        res.setHeader('retry-after', String(wait));
+        return fail(res, 429, 'too_many_attempts', `试太多次了，${Math.ceil(wait / 60)} 分钟后再试`);
+      }
+      room = await repo.findRoomByCode(wantJoin);
+      if (!room) {
+        limit.fail();
+        return fail(res, 404, 'no_such_room', '码不对');
+      }
+      members = await repo.members(room.id);
+      if (members.length >= 2) {
+        limit.fail();
+        return fail(res, 409, 'room_full', '这个房间已经满了');
+      }
+      limit.reset();
+    }
+
     const user = await repo.createUser({ phone: b.phone, passwordHash: hash(b.password) });
 
     // 带房间码来的（从邀请链接）→ 不建房，直接进那间房；
     // 自己下载注册的 → 自动建一间房，本人坐 1 号位。
-    const wantJoin = String(b.code || '').trim().toUpperCase();
-    let room;
     let me;
-    if (wantJoin) {
-      room = await repo.findRoomByCode(wantJoin);
-      if (!room) return fail(res, 404, 'no_such_room', '码不对');
-      const members = await repo.members(room.id);
-      if (members.length >= 2) return fail(res, 409, 'room_full', '这个房间已经满了');
+    if (room) {
       const slot = members.some((m) => m.slot === 1) ? 2 : 1;
       me = await repo.setUserRoom(user.id, room.id, slot, name());
-      if (members.length === 1) await repo.setJoinCode(room.id, null); // 满员：码立刻作废
+      if (members.length === 1) {
+        await repo.setJoinCode(room.id, null); // 满员：码立刻作废
+        room = { ...room, joinCode: null };    // 返回值也别把作废的码递回去
+      }
     } else {
       room = await repo.createRoom({ name: '我们的房间', joinCode: code() });
       me = await repo.setUserRoom(user.id, room.id, 1, name());
@@ -161,31 +237,158 @@ async function main() {
       token,
       user: { id: me.id, name: me.username },
       room: { id: room.id, name: room.name, joinCode: room.joinCode },
+      mustChangePassword: false,
     });
   });
 
   on('POST', '/v1/auth/login', async (req, res) => {
     const b = await body(req);
     if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
-    const u = await repo.findUserByPhone(b.phone);
+    const phone = String(b.phone || '').trim();
+    const limit = limiter(`login:${phone}`, LOGIN_LIMIT);
+    const wait = limit.blocked();
+    if (wait) {
+      res.setHeader('retry-after', String(wait));
+      return fail(res, 429, 'too_many_attempts', `试太多次了，${Math.ceil(wait / 60)} 分钟后再试`);
+    }
+    const u = await repo.findUserByPhone(phone);
     if (!u || !verify(b.password, u.passwordHash)) {
+      limit.fail();
       return fail(res, 401, 'bad_credential', '手机号或密码不对');
     }
+    if (u.deletedAt) return fail(res, 401, 'account_deleted', '这个账号已经注销');
+
+    const auth = await repo.getPasswordHash(u.id);
+    if (auth && auth.mustChangePassword && auth.tempPasswordExpiresAt
+      && new Date(auth.tempPasswordExpiresAt).getTime() <= Date.now()) {
+      return fail(res, 401, 'temp_password_expired', '临时密码过期了，找运营者再要一个');
+    }
+
+    // 注销冷却期内登录 = 撤销注销（PRD §6.5）
+    let deletionCancelled = false;
+    if (u.deletionRequestedAt) {
+      if (D.isDeletionDue(u.deletionRequestedAt, new Date(), DELETE_AFTER_SECONDS)) {
+        await repo.softDeleteUser(u.id);
+        await repo.revokeUserSessions(u.id, null);
+        return fail(res, 401, 'account_deleted', '这个账号已经注销');
+      }
+      await repo.cancelDeletion(u.id);
+      deletionCancelled = true;
+    }
+
+    limit.reset();
     const token = newToken();
-    await repo.createSession(u.id, token);
-    return json(res, 200, { token, user: { id: u.id, name: u.username } });
+    await repo.createSession(u.id, token); // 单设备：顺带顶掉旧会话
+    return json(res, 200, {
+      token,
+      user: { id: u.id, name: u.username },
+      mustChangePassword: !!(auth && auth.mustChangePassword),
+      ...(deletionCancelled ? { deletionCancelled: true } : {}),
+    });
   });
 
   on('POST', '/v1/auth/logout', guard(async (req, res, { user }) => {
     await repo.revokeSession(user.token);
     return json(res, 200, { ok: true });
+  }, { allowMustChange: true }));
+
+  // ---- 账号与会话 ----
+  // 改密码：旧密码必须对；改完清掉「强制改密」，并把其他设备踢下线。
+  on('POST', '/v1/auth/password', guard(async (req, res, { user }) => {
+    const b = await body(req);
+    if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
+    const oldPassword = typeof b.oldPassword === 'string' ? b.oldPassword : '';
+    const newPassword = typeof b.newPassword === 'string' ? b.newPassword : '';
+    if (!oldPassword) return fail(res, 422, 'no_old_password', '先输入现在的密码');
+    if (!D.validPassword(newPassword)) return fail(res, 422, 'weak_password', '密码至少 8 位');
+    if (oldPassword === newPassword) return fail(res, 422, 'same_password', '新密码不能和现在的一样');
+
+    const auth = await repo.getPasswordHash(user.id);
+    if (!auth || !verify(oldPassword, auth.passwordHash)) {
+      return fail(res, 401, 'bad_credential', '现在的密码不对');
+    }
+    await repo.updatePassword(user.id, hash(newPassword));
+    await repo.revokeUserSessions(user.id, user.token);
+    return json(res, 200, { ok: true });
+  }, { allowMustChange: true }));
+
+  // 换手机号：密码 + 新号；旧号立刻释放
+  on('POST', '/v1/auth/phone', guard(async (req, res, { user }) => {
+    const b = await body(req);
+    if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
+    const password = typeof b.password === 'string' ? b.password : '';
+    const phone = String(b.phone || '').trim();
+    if (!D.validPhone(phone)) return fail(res, 422, 'bad_phone', '手机号不对');
+    if (phone === user.phone) return fail(res, 422, 'same_phone', '这就是现在的号');
+    if (await repo.findUserByPhone(phone)) return fail(res, 409, 'phone_taken', '这个号已经被用了');
+    const auth = await repo.getPasswordHash(user.id);
+    if (!auth || !verify(password, auth.passwordHash)) {
+      return fail(res, 401, 'bad_credential', '密码不对');
+    }
+    await repo.setPhone(user.id, phone);
+    await repo.revokeUserSessions(user.id, user.token);
+    return json(res, 200, { ok: true, phone: D.maskPhone(phone) });
   }));
+
+  // 申请注销：7 天后执行；期间登录一次就撤销
+  on('POST', '/v1/auth/delete', guard(async (req, res, { user }) => {
+    const b = await body(req);
+    if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
+    const password = typeof b.password === 'string' ? b.password : '';
+    const auth = await repo.getPasswordHash(user.id);
+    if (!auth || !verify(password, auth.passwordHash)) {
+      return fail(res, 401, 'bad_credential', '密码不对');
+    }
+    const requestedAt = await repo.requestDeletion(user.id, new Date());
+    await repo.revokeUserSessions(user.id, user.token); // 其他设备下线，这台留着撤销用
+    return json(res, 200, {
+      ok: true,
+      deletion: {
+        requestedAt,
+        deleteAt: D.deletionDeadline(requestedAt, DELETE_AFTER_SECONDS),
+        daysLeft: D.deletionDaysLeft(requestedAt, new Date(), DELETE_AFTER_SECONDS),
+      },
+    });
+  }));
+
+  // 撤销注销
+  on('POST', '/v1/auth/delete/cancel', guard(async (req, res, { user }) => {
+    if (!user.deletionRequestedAt) return fail(res, 409, 'not_requested', '没有待撤销的注销');
+    await repo.cancelDeletion(user.id);
+    return json(res, 200, { ok: true });
+  }));
+
+  // 发临时密码：只给运维用（人工核对之后）。没设 ROOM_ADMIN_TOKEN 就当这个接口不存在。
+  on('POST', '/v1/admin/temp-password', async (req, res) => {
+    if (!ADMIN_TOKEN) return fail(res, 404, 'not_found', '没有这个接口');
+    if (!safeEqual(req.headers['x-admin-token'], ADMIN_TOKEN)) {
+      return fail(res, 401, 'unauthorized', '口令不对');
+    }
+    const b = await body(req);
+    const u = await repo.findUserByPhone(String((b && b.phone) || '').trim());
+    if (!u) return fail(res, 404, 'no_such_user', '没有这个账号');
+    const temp = tempPassword();
+    const expiresAt = D.tempPasswordExpiry(new Date());
+    await repo.setTempPassword(u.id, hash(temp), expiresAt);
+    await repo.revokeUserSessions(u.id, null);
+    return json(res, 200, { ok: true, tempPassword: temp, expiresAt });
+  });
 
   // ---- 房间 ----
   on('GET', '/v1/room/state', guard(async (req, res, { user }) => {
     const today = D.todayIn(TZ);
+    const account = {
+      mustChangePassword: !!user.mustChangePassword,
+      deletion: user.deletionRequestedAt
+        ? {
+            requestedAt: user.deletionRequestedAt,
+            deleteAt: D.deletionDeadline(user.deletionRequestedAt, DELETE_AFTER_SECONDS),
+            daysLeft: D.deletionDaysLeft(user.deletionRequestedAt, new Date(), DELETE_AFTER_SECONDS),
+          }
+        : null,
+    };
     if (!user.roomId) {
-      return json(res, 200, { today, room: null, me: { id: user.id, name: user.username }, members: [] });
+      return json(res, 200, { today, room: null, me: { id: user.id, name: user.username }, members: [], account });
     }
     const room = await repo.getRoom(user.roomId);
     const members = await repo.members(user.roomId);
@@ -195,6 +398,7 @@ async function main() {
       room: { id: room.id, name: room.name, joinCode: room.joinCode, seq: room.seqCounter },
       me: { id: user.id, name: user.username, slot: user.slot },
       members,
+      account,
       doors: doors.map((d) => ({ by: d.byUser, line: d.line })),
     });
   }));
@@ -203,10 +407,23 @@ async function main() {
     const b = await body(req);
     if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
     if (user.roomId) return fail(res, 409, 'already_in_room', '你已经在一间房里');
+    const limit = limiter(`join:${user.id}`, JOIN_LIMIT);
+    const wait = limit.blocked();
+    if (wait) {
+      res.setHeader('retry-after', String(wait));
+      return fail(res, 429, 'too_many_attempts', `试太多次了，${Math.ceil(wait / 60)} 分钟后再试`);
+    }
     const room = await repo.findRoomByCode(String(b.code || '').toUpperCase());
-    if (!room) return fail(res, 404, 'no_such_room', '码不对');
+    if (!room) {
+      limit.fail();
+      return fail(res, 404, 'no_such_room', '码不对');
+    }
     const members = await repo.members(room.id);
-    if (members.length >= 2) return fail(res, 409, 'room_full', '这个房间已经满了');
+    if (members.length >= 2) {
+      limit.fail();
+      return fail(res, 409, 'room_full', '这个房间已经满了');
+    }
+    limit.reset();
     const slot = members.some((m) => m.slot === 1) ? 2 : 1;
     const u = await repo.setUserRoom(user.id, room.id, slot, D.validRoomName(b.name) ? b.name.trim() : name());
     if (members.length === 1) await repo.setJoinCode(room.id, null); // 满员：码立刻作废
@@ -239,7 +456,8 @@ async function main() {
     const s = await repo.findSession(token);
     if (!s) return fail(res, 401, 'unauthorized', '先登录');
     const user = await repo.findUserById(s.userId);
-    if (!user) return fail(res, 401, 'unauthorized', '先登录');
+    if (!user || user.deletedAt) return fail(res, 401, 'unauthorized', '先登录');
+    if (user.mustChangePassword) return fail(res, 403, 'must_change_password', '先改密码');
 
     res.writeHead(200, {
       ...CORS,
@@ -435,6 +653,24 @@ async function main() {
       return fail(res, 500, 'internal', '服务器出错了');
     }
   });
+
+  // ---- 注销到期执行 ----
+  // 起服务先扫一次，之后每小时一次。单实例够用；多实例要换成分发锁。
+  async function sweepDeletions() {
+    try {
+      const cutoff = new Date(Date.now() - DELETE_AFTER_SECONDS * 1000);
+      const due = await repo.dueDeletions(cutoff);
+      for (const u of due) {
+        await repo.softDeleteUser(u.id);
+        await repo.revokeUserSessions(u.id, null);
+        console.log(`[api] 已执行注销：${u.id}`);
+      }
+    } catch (e) {
+      console.error('[api] 注销扫描', e.message);
+    }
+  }
+  await sweepDeletions();
+  setInterval(sweepDeletions, 60 * 60 * 1000).unref();
 
   server.listen(PORT, () => console.log(`[api] http://127.0.0.1:${PORT}`));
 }
