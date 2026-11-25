@@ -33,6 +33,17 @@ node test/api.test.js
 
 > 为什么不是 `node --test`：沙箱里 spawn 子进程会被拒。`node test/api.test.js` 直接在进程里跑，一样用 `node:test`。
 
+### 功能测试（验收用，黑盒）
+
+```bash
+node test/account.functional.mjs                                  # 42 条用例 + 5 条前置，打印表格
+node test/account.functional.mjs --md test/account-functional.report.md   # 顺便出报告
+```
+
+和上面那份的区别：`api.test.js` 贴着实现写、跑得快；这份只通过 HTTP 调，一条用例 = 一个用户动作 +
+预期状态码/字段，输出「编号 / 用例 / 结果 / 实际」，报告可以直接给人看。最近一次结果见
+[`test/account-functional.report.md`](test/account-functional.report.md)。
+
 ## 环境变量
 
 | 变量 | 默认 | 作用 |
