@@ -215,6 +215,37 @@ async function main() {
     return '并发关门 1 道（door_one_closed 生效）';
   });
 
+  await check('PG-12', '图片：上传写文件 → 发消息 → 取回；关门后 409', async () => {
+    const u = await newUser();
+    const tok = u.data.token;
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+
+    const upRes = await fetch(`${base}/v1/media?kind=image&width=800&height=600`, {
+      method: 'POST',
+      headers: { 'content-type': 'image/png', authorization: `Bearer ${tok}` },
+      body: bytes,
+    });
+    const up = await upRes.json();
+    expect(upRes.status === 201, '201 上传', `HTTP ${upRes.status}`);
+    const mid = up.media.id;
+
+    const send = await req('POST', '/v1/messages', { kind: 'image', mediaId: mid, clientId: 'pg-img-1' }, { tok });
+    expect(send.status === 201, '201 发图片', `HTTP ${send.status}/${send.data?.error?.code}`);
+    expect(send.data.message.mediaId === mid, '消息带 mediaId', String(send.data.message.mediaId));
+
+    const gotRes = await fetch(`${base}/v1/media/${mid}`, { headers: { authorization: `Bearer ${tok}` } });
+    expect(gotRes.status === 200, '200 取图', `HTTP ${gotRes.status}`);
+    const back = Buffer.from(await gotRes.arrayBuffer());
+    expect(back.equals(bytes), '字节一致', `${back.length} vs ${bytes.length}`);
+    expect(gotRes.headers.get('content-type') === 'image/png', 'content-type', gotRes.headers.get('content-type'));
+
+    await req('POST', '/v1/door/close', { line: '睡了' }, { tok });
+    const closed = await req('POST', '/v1/messages', { kind: 'image', mediaId: mid, clientId: 'pg-img-2' }, { tok });
+    expect(closed.status === 409, '409 door_closed', `HTTP ${closed.status}/${closed.data?.error?.code}`);
+
+    return `上传/发消息/取图 201/201/200（${back.length}B），关门后 ${closed.status}`;
+  });
+
   // ---- 输出 ----
   const width = (s) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 2 : 1), 0);
   const pad = (s, w) => s + ' '.repeat(Math.max(0, w - width(s)));

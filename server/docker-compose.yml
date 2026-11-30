@@ -35,6 +35,10 @@ services:
       ROOM_ADMIN_TOKEN: ${ROOM_ADMIN_TOKEN:-}
       # 注销冷却（秒）；默认 7 天，测试时可以在 .env 里压小
       ACCOUNT_DELETE_SECONDS: ${ACCOUNT_DELETE_SECONDS:-604800}
+      # 图片 / 语音落本地盘（media 表只存文件名）
+      MEDIA_DIR: /app/data/media
+    volumes:
+      - ./data/media:/app/data/media
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:

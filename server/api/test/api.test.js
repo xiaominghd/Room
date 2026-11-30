@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { pickName, hasControlChars } from '../src/domain.js';
+import { createMemoryRepo } from '../src/store-memory.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -622,4 +623,158 @@ test('room/state 的 members 只给 id / 名字 / 位次', async () => {
   for (const m of st.body.members) {
     assert.deepEqual(Object.keys(m).sort(), ['id', 'slot', 'username']);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 图片 / 语音
+// ---------------------------------------------------------------------------
+
+const upload = async (tok, kind, bytes, ctype, extra = '') => {
+  const r = await fetch(`${base}/v1/media?kind=${kind}${extra}`, {
+    method: 'POST',
+    headers: { 'content-type': ctype, authorization: `Bearer ${tok}` },
+    body: bytes,
+  });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+};
+
+test('图片：上传 → 发消息 → 补拉带 mediaId → 取回字节一致', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000040', password: 'password-media' });
+  const tok = reg.body.token;
+  const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
+
+  const up = await upload(tok, 'image', bytes, 'image/png', '&width=800&height=600');
+  assert.equal(up.status, 201);
+  assert.equal(up.body.media.kind, 'image');
+  assert.equal(up.body.media.width, 800);
+  assert.equal(up.body.media.size, bytes.length);
+
+  const send = await call('POST', '/v1/messages', {
+    kind: 'image', mediaId: up.body.media.id, clientId: 'img-1',
+  }, tok);
+  assert.equal(send.status, 201);
+  assert.equal(send.body.message.kind, 'image');
+  assert.equal(send.body.message.mediaId, up.body.media.id);
+  assert.equal(send.body.message.body, null);
+
+  const feed = await call('GET', '/v1/feed?after=0', null, tok);
+  const item = feed.body.items.find((m) => m.seq === send.body.message.seq);
+  assert.equal(item.mediaId, up.body.media.id);
+
+  const got = await fetch(`${base}/v1/media/${up.body.media.id}`, {
+    headers: { authorization: `Bearer ${tok}` },
+  });
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), bytes);
+});
+
+test('语音：时长 1–60，超出拒绝；正常能发', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000041', password: 'password-voice' });
+  const tok = reg.body.token;
+  const bytes = Buffer.from([1, 2, 3, 4]);
+
+  let up = await upload(tok, 'voice', bytes, 'audio/mp4', '&voiceSec=0');
+  assert.equal(up.status, 422);
+  assert.equal(up.body.error.code, 'bad_voice_len');
+
+  up = await upload(tok, 'voice', bytes, 'audio/mp4', '&voiceSec=61');
+  assert.equal(up.status, 422);
+
+  up = await upload(tok, 'voice', bytes, 'audio/mp4', '&voiceSec=60');
+  assert.equal(up.status, 201);
+  assert.equal(up.body.media.voiceSec, 60);
+
+  const send = await call('POST', '/v1/messages', {
+    kind: 'voice', mediaId: up.body.media.id, voiceSec: 60, clientId: 'voice-1',
+  }, tok);
+  assert.equal(send.status, 201);
+  assert.equal(send.body.message.kind, 'voice');
+  assert.equal(send.body.message.voiceSec, 60);
+});
+
+test('媒体：格式 / kind / 别人的文件 / 大小都有边界', async () => {
+  const a = await call('POST', '/v1/auth/register', { phone: '13900000042', password: 'password-media2' });
+  const b = await call('POST', '/v1/auth/register', { phone: '13900000043', password: 'password-media3' });
+
+  let up = await upload(a.body.token, 'image', Buffer.from('x'), 'text/plain');
+  assert.equal(up.status, 415);
+  assert.equal(up.body.error.code, 'bad_type');
+
+  up = await upload(a.body.token, 'video', Buffer.from('x'), 'image/png');
+  assert.equal(up.status, 422);
+  assert.equal(up.body.error.code, 'bad_kind');
+
+  // 5.5MB 的语音超过 5MB 上限
+  up = await upload(a.body.token, 'voice', Buffer.alloc(5.5 * 1024 * 1024, 1), 'audio/mp4', '&voiceSec=10');
+  assert.equal(up.status, 413);
+  assert.equal(up.body.error.code, 'media_too_large');
+
+  // A 传的图，B 在自己的房间里用不了
+  const aUp = await upload(a.body.token, 'image', Buffer.from([1, 2]), 'image/png');
+  assert.equal(aUp.status, 201);
+  const bSend = await call('POST', '/v1/messages', {
+    kind: 'image', mediaId: aUp.body.media.id, clientId: 'bad-media',
+  }, b.body.token);
+  assert.equal(bSend.status, 422);
+  assert.equal(bSend.body.error.code, 'bad_media');
+});
+
+test('媒体：关门后不能上传；对方关门后取不到图', async () => {
+  const a = await call('POST', '/v1/auth/register', { phone: '13900000044', password: 'password-media4' });
+  const b = await call('POST', '/v1/auth/register', {
+    phone: '13900000045', password: 'password-media4', code: a.body.room.joinCode,
+  });
+  const bytes = Buffer.from([9, 8, 7]);
+  const up = await upload(a.body.token, 'image', bytes, 'image/png');
+  assert.equal(up.status, 201);
+  const send = await call('POST', '/v1/messages', {
+    kind: 'image', mediaId: up.body.media.id, clientId: 'img-door',
+  }, a.body.token);
+  assert.equal(send.status, 201);
+
+  // B 开着门能取
+  let got = await fetch(`${base}/v1/media/${up.body.media.id}`, {
+    headers: { authorization: `Bearer ${b.body.token}` },
+  });
+  assert.equal(got.status, 200);
+
+  // B 关门之后取不到，也不能上传
+  await call('POST', '/v1/door/close', { line: '睡了' }, b.body.token);
+  got = await fetch(`${base}/v1/media/${up.body.media.id}`, {
+    headers: { authorization: `Bearer ${b.body.token}` },
+  });
+  assert.equal(got.status, 403);
+  const upClosed = await upload(b.body.token, 'image', Buffer.from([1]), 'image/png');
+  assert.equal(upClosed.status, 409);
+  assert.equal(upClosed.body.error.code, 'door_closed');
+});
+
+test('媒体：撤回之后文件取不到了', async () => {
+  const reg = await call('POST', '/v1/auth/register', { phone: '13900000046', password: 'password-media5' });
+  const tok = reg.body.token;
+  const up = await upload(tok, 'image', Buffer.from([5, 5]), 'image/png');
+  const send = await call('POST', '/v1/messages', {
+    kind: 'image', mediaId: up.body.media.id, clientId: 'img-recall',
+  }, tok);
+  await call('POST', `/v1/messages/${send.body.message.id}/recall`, null, tok);
+
+  const got = await fetch(`${base}/v1/media/${up.body.media.id}`, {
+    headers: { authorization: `Bearer ${tok}` },
+  });
+  assert.equal(got.status, 404);
+});
+
+test('撤回窗口：内存实现也认 2 分钟', async () => {
+  const repo = createMemoryRepo();
+  const old = await repo.insertMessage({
+    roomId: 'r1', dayId: 1, seq: 1, senderId: 'u1', kind: 'text', body: '三条分钟前', clientId: 'c-old',
+  });
+  old.createdAt = Date.now() - 3 * 60 * 1000;
+  assert.equal(await repo.recallMessage(old.id, 'u1'), null, '超过 2 分钟不该撤得掉');
+
+  const fresh = await repo.insertMessage({
+    roomId: 'r1', dayId: 1, seq: 2, senderId: 'u1', kind: 'text', body: '刚发的', clientId: 'c-new',
+  });
+  assert.ok(await repo.recallMessage(fresh.id, 'u1'), '2 分钟内应该能撤');
 });

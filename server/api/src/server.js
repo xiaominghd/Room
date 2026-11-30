@@ -105,14 +105,25 @@ const MAX_BODY_BYTES = 64 * 1024;
 async function body(req) {
   const chunks = [];
   let size = 0;
+  let overflow = false;
   for await (const c of req) {
     size += c.length;
     if (size > MAX_BODY_BYTES) {
-      const e = new Error('请求体太大');
-      e.code = 'body_too_large';
-      throw e;
+      // 不立刻抛：先把手里的读完再报 413，否则客户端会看到连接被重置
+      if (size > MAX_BODY_BYTES + 8 * 1024 * 1024) {
+        const e = new Error('请求体太大');
+        e.code = 'body_too_large';
+        throw e;
+      }
+      overflow = true;
+      continue;
     }
     chunks.push(c);
+  }
+  if (overflow) {
+    const e = new Error('请求体太大');
+    e.code = 'body_too_large';
+    throw e;
   }
   if (!chunks.length) return {};
   try {
@@ -120,6 +131,32 @@ async function body(req) {
   } catch {
     return null;
   }
+}
+
+/** 读原始字节（上传图片 / 语音用），不解析 */
+async function readRaw(req, limit) {
+  const chunks = [];
+  let size = 0;
+  let overflow = false;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) {
+      if (size > limit + 8 * 1024 * 1024) {
+        const e = new Error('请求体太大');
+        e.code = 'body_too_large';
+        throw e;
+      }
+      overflow = true;
+      continue;
+    }
+    chunks.push(c);
+  }
+  if (overflow) {
+    const e = new Error('请求体太大');
+    e.code = 'body_too_large';
+    throw e;
+  }
+  return Buffer.concat(chunks);
 }
 
 async function main() {
@@ -541,6 +578,93 @@ async function main() {
     return undefined; // 连接保持打开，不 end
   });
 
+  // ---- 媒体 ----
+  // 上传用原始字节（不搞 multipart）：kind 与元数据在 query 里，文件体就是文件本身。
+  // 图片客户端先压到长边 1600；语音是 m4a/aac/mp3，单条 ≤60 秒。
+  on('POST', '/v1/media', guard(async (req, res, { user }) => {
+    if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
+    const url = new URL(req.url, 'http://x');
+    const kind = String(url.searchParams.get('kind') || '');
+    if (!D.validMediaKind(kind)) return fail(res, 422, 'bad_kind', 'kind 要是 image 或 voice');
+
+    const doors = await repo.openDoors(user.roomId);
+    if (doors.some((d) => d.byUser === user.id)) return fail(res, 409, 'door_closed', '关着门不能发消息');
+
+    const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const ext = (kind === 'image' ? D.IMAGE_TYPES : D.VOICE_TYPES)[ctype];
+    if (!ext) {
+      return fail(res, 415, 'bad_type', kind === 'image' ? '只收 jpeg / png / webp' : '只收 m4a / aac / mp3');
+    }
+
+    const max = kind === 'image' ? D.MAX_IMAGE_BYTES : D.MAX_VOICE_BYTES;
+    let bytes;
+    try {
+      bytes = await readRaw(req, max);
+    } catch (e) {
+      if (e.code === 'body_too_large') return fail(res, 413, 'media_too_large', '文件太大');
+      throw e;
+    }
+    if (!bytes.length) return fail(res, 422, 'empty', '文件是空的');
+
+    let voiceSec = null;
+    if (kind === 'voice') {
+      voiceSec = Number(url.searchParams.get('voiceSec'));
+      if (!D.validVoiceSec(voiceSec)) return fail(res, 422, 'bad_voice_len', '语音 1–60 秒');
+    }
+    const num = (k) => {
+      const v = Number(url.searchParams.get(k));
+      return Number.isFinite(v) ? v : null;
+    };
+
+    const media = await repo.saveMedia({
+      roomId: user.roomId,
+      kind,
+      contentType: ctype,
+      ext,
+      bytes,
+      width: kind === 'image' ? num('width') : null,
+      height: kind === 'image' ? num('height') : null,
+      place: url.searchParams.get('place') || null,
+      takenAt: url.searchParams.get('takenAt') || null,
+      voiceSec,
+    });
+    return json(res, 201, {
+      media: {
+        id: media.id,
+        kind: media.kind,
+        width: media.width ?? null,
+        height: media.height ?? null,
+        voiceSec: media.voiceSec ?? null,
+        size: bytes.length,
+      },
+    });
+  }));
+
+  // 取图 / 取语音：鉴权按「调用者能看到的那条消息」判，不看 media 本身——
+  // 否则关门期间拿到 media id 就能把图取走（DATA-MODEL 3.3 的口径）
+  on('GET', '/v1/media/:id', guard(async (req, res, { user, params }) => {
+    const id = params.id;
+    if (!D.validUuid(id)) return fail(res, 404, 'no_media', '没有这个文件');
+    const media = await repo.getMedia(id);
+    if (!media || media.roomId !== user.roomId) return fail(res, 404, 'no_media', '没有这个文件');
+
+    const msg = await repo.messageByMedia(id);
+    if (!msg || msg.roomId !== user.roomId) return fail(res, 404, 'no_media', '没有这个文件');
+    if (msg.recalledAt) return fail(res, 410, 'recalled', '这条已经撤回');
+    if (msg.senderId !== user.id) {
+      const doors = await repo.openDoors(user.roomId);
+      if (doors.some((d) => d.byUser === user.id)) return fail(res, 403, 'door_closed', '关着门看不到');
+    }
+
+    res.writeHead(200, {
+      'content-type': D.typeFromExt(media.ext),
+      'content-length': media.bytes.length,
+      'cache-control': 'private, max-age=86400',
+      ...CORS,
+    });
+    return res.end(media.bytes);
+  }));
+
   // ---- 消息 ----
   on('POST', '/v1/messages', guard(async (req, res, { user }) => {
     const b = await body(req);
@@ -550,10 +674,28 @@ async function main() {
     const doors = await repo.openDoors(user.roomId);
     if (doors.some((d) => d.byUser === user.id)) return fail(res, 409, 'door_closed', '关着门不能发消息');
 
-    const text = typeof b.text === 'string' ? b.text.trim() : '';
-    if (!text || !D.visibleText(text)) return fail(res, 422, 'empty', '说点什么');
-    if (D.len(text) > 2000) return fail(res, 422, 'too_long', '太长了');
-    if (D.hasControlChars(text)) return fail(res, 422, 'bad_chars', '正文里有控制字符');
+    const kind = b.kind === 'image' || b.kind === 'voice' ? b.kind : 'text';
+    let text = null;
+    let mediaId = null;
+    let voiceSec = null;
+
+    if (kind === 'text') {
+      text = typeof b.text === 'string' ? b.text.trim() : '';
+      if (!text || !D.visibleText(text)) return fail(res, 422, 'empty', '说点什么');
+      if (D.len(text) > 2000) return fail(res, 422, 'too_long', '太长了');
+      if (D.hasControlChars(text)) return fail(res, 422, 'bad_chars', '正文里有控制字符');
+    } else {
+      // 图片 / 语音：先上传拿到 mediaId，再发一条消息把它带出去（一条一张）
+      if (typeof b.mediaId !== 'string' || !D.validUuid(b.mediaId)) return fail(res, 422, 'no_media_id', '先传文件');
+      const media = await repo.getMedia(b.mediaId);
+      if (!media || media.roomId !== user.roomId) return fail(res, 422, 'bad_media', '文件不在这间房');
+      if (media.kind !== kind) return fail(res, 422, 'bad_media', '文件类型对不上');
+      mediaId = media.id;
+      if (kind === 'voice') {
+        voiceSec = Number.isInteger(b.voiceSec) ? b.voiceSec : media.voiceSec;
+        if (!D.validVoiceSec(voiceSec)) return fail(res, 422, 'bad_voice_len', '语音 1–60 秒');
+      }
+    }
 
     const dup = await repo.findByClientId(user.roomId, user.id, b.clientId);
     if (dup) return json(res, 200, { message: dup, duplicated: true });
@@ -572,8 +714,8 @@ async function main() {
     const day = await repo.ensureDay(user.roomId, today);
     const seq = await repo.nextSeq(user.roomId);
     const msg = await repo.insertMessage({
-      roomId: user.roomId, dayId: day.id, seq, senderId: user.id, kind: 'text', body: text, clientId: b.clientId,
-      quoteId,
+      roomId: user.roomId, dayId: day.id, seq, senderId: user.id, kind,
+      body: text, mediaId, voiceSec, clientId: b.clientId, quoteId,
     });
     broadcast(user.roomId, { type: 'message', message: msg }, { except: user.id });
     return json(res, 201, { message: msg });
@@ -724,8 +866,10 @@ async function main() {
         return res.end();
       }
       const url = new URL(req.url, 'http://x');
-      // 先看声明的长度：大包直接 413，不读、不解析
-      if (Number(req.headers['content-length'] || 0) > MAX_BODY_BYTES) {
+      // 先看声明的长度：大包直接 413，不读、不解析。上传接口单独放宽到 10MB。
+      const isUpload = req.method === 'POST' && url.pathname === '/v1/media';
+      const limit = isUpload ? D.MAX_MEDIA_BYTES : MAX_BODY_BYTES;
+      if (Number(req.headers['content-length'] || 0) > limit) {
         return fail(res, 413, 'body_too_large', '请求体太大');
       }
       for (const r of routes) {

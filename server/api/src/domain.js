@@ -152,3 +152,45 @@ export function maskPhone(p) {
   const s = String(p || '');
   return s.length === 11 ? `${s.slice(0, 3)}****${s.slice(7)}` : s;
 }
+
+// ---- 媒体（图片 / 语音）----
+// 图片客户端压到长边 1600 再传；语音单条 ≤60 秒。服务端只做上限与格式白名单。
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_VOICE_BYTES = 5 * 1024 * 1024;
+export const MAX_MEDIA_BYTES = Math.max(MAX_IMAGE_BYTES, MAX_VOICE_BYTES);
+
+export const IMAGE_TYPES = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+export const VOICE_TYPES = {
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'audio/mpeg': 'mp3',
+};
+
+const TYPE_BY_EXT = {
+  jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+  m4a: 'audio/mp4', aac: 'audio/aac', mp3: 'audio/mpeg',
+};
+
+/** 存的是扩展名，取回来要还原成 content-type */
+export function typeFromExt(ext) {
+  return TYPE_BY_EXT[String(ext || '').toLowerCase()] || 'application/octet-stream';
+}
+
+export function validMediaKind(k) {
+  return k === 'image' || k === 'voice';
+}
+
+/** 语音秒数：1–60 的整数 */
+export function validVoiceSec(n) {
+  return Number.isInteger(n) && n >= 1 && n <= 60;
+}
+
+/** uuid（media id）：先验形状再查库，别把非法 uuid 交给 PG 去 22P02 */
+export function validUuid(s) {
+  return typeof s === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+}

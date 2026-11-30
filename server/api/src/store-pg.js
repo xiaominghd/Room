@@ -1,5 +1,14 @@
 // Postgres 实现：语句和 server/schema.sql 对得上。
 // 需要 `npm i pg`；没有装也能启动（打不开就报一句清楚的话）。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// 媒体落本地盘：media 表里只存相对文件名，真字节不进库
+const MEDIA_DIR = process.env.MEDIA_DIR || path.join(HERE, '..', 'data', 'media');
+
 const q = (text, values) => ({ text, values });
 
 export async function createPgRepo(connectionString) {
@@ -181,22 +190,25 @@ export async function createPgRepo(connectionString) {
     // ---- 消息 ----
     async insertMessage(m) {
       return one(
-        `insert into messages (room_id, day_id, seq, sender_id, kind, body, media_id, client_id, quote_id, quote_day)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-         returning id, seq, kind, body, sender_id as "senderId", created_at as "createdAt"`,
-        [m.roomId, m.dayId, m.seq, m.senderId, m.kind, m.body || null, m.mediaId || null, m.clientId, m.quoteId || null, m.quoteDay || null]
+        `insert into messages (room_id, day_id, seq, sender_id, kind, body, media_id, voice_sec, client_id, quote_id, quote_day)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         returning id, seq, kind, body, media_id as "mediaId", voice_sec as "voiceSec",
+                   sender_id as "senderId", created_at as "createdAt"`,
+        [m.roomId, m.dayId, m.seq, m.senderId, m.kind, m.body || null, m.mediaId || null, m.voiceSec || null,
+          m.clientId, m.quoteId || null, m.quoteDay || null]
       );
     },
     async findByClientId(rid, senderId, clientId) {
       return one(
-        `select id, seq, kind, body, sender_id as "senderId", created_at as "createdAt"
+        `select id, seq, kind, body, media_id as "mediaId", voice_sec as "voiceSec",
+                sender_id as "senderId", created_at as "createdAt"
          from messages where room_id=$1 and sender_id=$2 and client_id=$3`, [rid, senderId, clientId]
       );
     },
     async listMessages(rid, afterSeq, limit) {
       return many(
-        `select id, seq, kind, body, sender_id as "senderId",
-                recalled_at as "recalledAt", created_at as "createdAt"
+        `select id, seq, kind, body, media_id as "mediaId", voice_sec as "voiceSec",
+                sender_id as "senderId", recalled_at as "recalledAt", created_at as "createdAt"
          from messages where room_id=$1 and seq > $2
          order by seq asc limit $3`, [rid, afterSeq, limit]
       );
@@ -223,6 +235,42 @@ export async function createPgRepo(connectionString) {
          where id=$1 and sender_id=$2 and recalled_at is null
            and now() - created_at <= interval '120 seconds'
          returning id`, [id, senderId]
+      );
+    },
+
+    // ---- 媒体 ----
+    async saveMedia(m) {
+      const mid = m.id || randomUUID();
+      const fileName = `${mid}.${m.ext}`;
+      fs.mkdirSync(MEDIA_DIR, { recursive: true });
+      fs.writeFileSync(path.join(MEDIA_DIR, fileName), m.bytes);
+      const row = await one(
+        `insert into media (id, room_id, kind, width, height, place, taken_at, orig_key)
+         values ($1,$2,$3,$4,$5,$6,$7,$8)
+         returning id, kind, width, height`,
+        [mid, m.roomId, m.kind, m.width ?? null, m.height ?? null, m.place ?? null, m.takenAt ?? null, fileName]
+      );
+      return { ...row, voiceSec: m.voiceSec ?? null, contentType: m.contentType, ext: m.ext };
+    },
+    async getMedia(mid) {
+      const row = await one(
+        `select id, room_id as "roomId", kind, orig_key as "origKey" from media where id=$1`, [mid]
+      );
+      if (!row) return null;
+      const ext = String(row.origKey).split('.').pop();
+      let bytes;
+      try {
+        bytes = fs.readFileSync(path.join(MEDIA_DIR, row.origKey));
+      } catch {
+        return null; // 文件不在了（被清过）：当没有
+      }
+      return { ...row, ext, bytes };
+    },
+    async messageByMedia(mid) {
+      return one(
+        `select id, room_id as "roomId", sender_id as "senderId", kind,
+                recalled_at as "recalledAt"
+         from messages where media_id=$1 order by id desc limit 1`, [mid]
       );
     },
 

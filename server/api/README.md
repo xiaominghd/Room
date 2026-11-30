@@ -28,8 +28,8 @@ cd server/api
 node test/api.test.js
 ```
 
-35 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
-改密码 / 换手机号 / 注销冷却与撤销 / 单设备顶号 / 登录限流 / 临时密码强制改密 /
+41 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
+改密码 / 换手机号 / 注销冷却与撤销 / 单设备顶号 / 登录限流 / 临时密码强制改密 / 图片与语音 /
 以及对抗性测试找出的 14 个问题的回归（非字符串密码、超长 clientId、脏 quoteId、控制字符、零宽字符、
 撤卡、重名、非数字 id、假日期、空格密码、members 泄露、脏 after、请求体上限）。
 
@@ -63,9 +63,9 @@ cd server && docker compose up -d     # 先起 room-db + room-api
 cd api && node test/pg.check.mjs      # 默认 http://127.0.0.1:8080
 ```
 
-11 项：默认名撞车、撤回门卡、脏 `quoteId`、NUL/控制字符、`clientId` 长度、非字符串密码、
-假日期、脏 `after`、注销后的房间、并发关门。这些只有真库能证明（唯一索引、复合外键、UTF-8 编码、
-bigint 转换），内存模式测不出来。
+12 项：默认名撞车、撤回门卡、脏 `quoteId`、NUL/控制字符、`clientId` 长度、非字符串密码、
+假日期、脏 `after`、注销后的房间、并发关门、图片上传与取回。这些只有真库能证明（唯一索引、复合外键、
+UTF-8 编码、bigint 转换），内存模式测不出来。
 
 ## 环境变量
 
@@ -76,6 +76,7 @@ bigint 转换），内存模式测不出来。
 | `ROOM_TZ` | `Asia/Shanghai` | 房间时区（只影响「今天」） |
 | `ACCOUNT_DELETE_SECONDS` | `604800`（7 天） | 注销冷却期；测试里用 `1` 把它压成一秒 |
 | `ROOM_ADMIN_TOKEN` | 空 | 运维口令；设了才有 `/v1/admin/temp-password`，不设等于接口不存在 |
+| `MEDIA_DIR` | `data/media` | 图片 / 语音落盘目录（`media` 表只存文件名） |
 
 ---
 
@@ -95,8 +96,10 @@ bigint 转换），内存模式测不出来。
 | POST | `/v1/room/join` | 输码进房（满员 409） |
 | PATCH | `/v1/room` | 改房间名（1–12 字） |
 | POST | `/v1/room/recode` | 换房间码（满员不许） |
-| POST | `/v1/messages` | 发文字；带 `clientId` 幂等；关门时 409 |
-| GET | `/v1/feed?after=` | 补拉；**关门的人返回空** |
+| POST | `/v1/messages` | 发消息：`kind=text`（≤2000 字）/ `image`（带 `mediaId`）/ `voice`（`mediaId` + 1–60 秒）；`clientId` 幂等；关门时 409 |
+| POST | `/v1/media?kind=image\|voice` | 传图片 / 语音：body 就是文件本身，`content-type` 决定格式；图片 ≤10MB、语音 ≤5MB；返回 `media.id` |
+| GET | `/v1/media/:id` | 取图 / 取语音：按「调用者能看到的那条消息」鉴权；撤回 404，关门的人 403 |
+| GET | `/v1/feed?after=` | 补拉；**关门的人返回空**；图片 / 语音带 `mediaId`、`voiceSec` |
 | GET | `/v1/stream?token=` | **实时推送（SSE）**：对方发消息、门开关、撤回都会推过来；关门的人不推 |
 | POST | `/v1/messages/:id/recall` | 2 分钟内可撤 |
 | POST | `/v1/door/close` | 关门那句不能空、≤24 字 |
@@ -111,7 +114,7 @@ bigint 转换），内存模式测不出来。
 | 项 | 说明 |
 |---|---|
 | 特别记忆 | 增删查（表已建） |
-| 图片 / 语音 | 上传、`media`、看图取址 |
+| 图片 / 语音的后续处理 | 缩略图、长边校验与压缩、原图 21 天到期删除（现在只存原文件） |
 | 加密日记任务 | 第 7/14/21 天压卡（`purge_day` 已在 SQL 里，没有调用方） |
 | AI | 写日记；写不出来落降级卡 |
 | 推送 | 只推新消息 |

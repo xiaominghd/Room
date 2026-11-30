@@ -9,6 +9,7 @@ export function createMemoryRepo() {
     sessions: [],
     days: [],
     messages: [],
+    media: [],
     keeps: [],
     cards: [],
     moments: [],
@@ -196,11 +197,40 @@ export function createMemoryRepo() {
     async findMessage(id) {
       return db.messages.find((m) => m.id === id) || null;
     },
-    async recallMessage(id, senderId) {
+    async recallMessage(id, senderId, now = Date.now()) {
       const m = db.messages.find((x) => x.id === id && x.senderId === senderId);
-      if (!m) return null;
-      Object.assign(m, { body: null, mediaId: null, recalledAt: Date.now() });
+      if (!m || m.recalledAt) return null;
+      // 2 分钟窗口：和 PG 的 SQL 判断对齐，别只在真库上有这条规则
+      if (now - new Date(m.createdAt).getTime() > 2 * 60 * 1000) return null;
+      Object.assign(m, { body: null, mediaId: null, recalledAt: now });
       return m;
+    },
+
+    // ---- 媒体 ----
+    async saveMedia(m) {
+      const row = {
+        id: m.id || id(),
+        roomId: m.roomId,
+        kind: m.kind,
+        width: m.width ?? null,
+        height: m.height ?? null,
+        voiceSec: m.voiceSec ?? null,
+        place: m.place ?? null,
+        takenAt: m.takenAt ?? null,
+        contentType: m.contentType,
+        ext: m.ext,
+        bytes: m.bytes,
+        createdAt: Date.now(),
+      };
+      db.media.push(row);
+      return row;
+    },
+    async getMedia(mid) {
+      return db.media.find((m) => m.id === mid) || null;
+    },
+    /** 哪条消息在用这张图 / 这段语音（取图鉴权靠它） */
+    async messageByMedia(mid) {
+      return db.messages.find((m) => m.mediaId === mid) || null;
     },
 
     // ---- 门 ----
