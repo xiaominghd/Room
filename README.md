@@ -35,6 +35,8 @@
 | [docs/UI-STRUCTURE.md](docs/UI-STRUCTURE.md) | 每屏的元素结构、状态、文案（给设计用） |
 | [docs/APP-PAGES.md](docs/APP-PAGES.md) | 页面清单与跳转 |
 | [docs/BACKEND.md](docs/BACKEND.md) | 后端清单（**落后于 v4，待重写**） |
+| [docs/NOW.md](docs/NOW.md) | **现状归档**：现在到底什么是真的、什么是假的 |
+| [docs/DEV-PLAN.md](docs/DEV-PLAN.md) | **开发计划**：对照 PRD 的 79 条差异与六个阶段 |
 | [docs/STATE.md](docs/STATE.md) | 进度与待办 |
 | [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) | 后端环境搭建（Docker + Postgres，可交给别人执行） |
 | [server/api/README.md](server/api/README.md) | API：24 个接口、零依赖启动、41 项测试 |
