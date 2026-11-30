@@ -24,6 +24,18 @@ export function ageDays(day, today) {
   return daysBetween(day, today);
 }
 
+/** 从 YYYY-MM-DD 往前推 n 天（给「到期日」算截止线） */
+export function dateMinusDays(date, n) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 该不该进「21 天清除」：到期当天就清 */
+export function shouldPurge(age) {
+  return age >= 21;
+}
+
 /** 能不能留：第 1 天到第 20 天（窗口 [D+1, D+21)） */
 export function canKeep(age) {
   return age >= 1 && age < 21;

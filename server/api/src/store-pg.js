@@ -309,6 +309,16 @@ export async function createPgRepo(connectionString) {
     async daysOf(rid) {
       return many(`select id, day, anchor_seq as "anchorSeq" from days where room_id=$1 order by day`, [rid]);
     },
+    async daysDueForPurge(cutoff) {
+      return many(
+        `select id, room_id as "roomId", day from days where day <= $1 order by day`, [cutoff]
+      );
+    },
+    /** 直接调 schema 里的 purge_day：有人留不动，没人留定型 + 删原文 */
+    async purgeDay(dayId, cardText = null) {
+      await pool.query(`select purge_day($1, $2)`, [dayId, cardText]);
+      return { purged: true };
+    },
 
     // ---- 留 ----
     async keep(dayId, uid) {

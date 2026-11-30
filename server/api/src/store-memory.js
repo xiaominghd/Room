@@ -265,6 +265,31 @@ export function createMemoryRepo() {
     async daysOf(rid) {
       return db.days.filter((d) => d.roomId === rid).sort((a, b) => a.day.localeCompare(b.day));
     },
+    async daysDueForPurge(cutoff) {
+      return db.days
+        .filter((d) => d.day <= cutoff)
+        .sort((a, b) => a.day.localeCompare(b.day))
+        .map((d) => ({ id: d.id, roomId: d.roomId, day: d.day }));
+    },
+    /** 和 PG 的 purge_day() 同一套语义：有人留 → 不动；没人留 → 定型 rev=21 + 删原文 */
+    async purgeDay(dayId, cardText = null) {
+      const day = db.days.find((d) => d.id === dayId);
+      if (!day) return { purged: false, reason: 'no_day' };
+      if (db.keeps.some((k) => k.dayId === dayId)) return { purged: false, reason: 'kept' };
+
+      const users = db.users.filter((u) => u.roomId === day.roomId && !u.deletedAt);
+      for (const u of users) {
+        const exists = db.cards.some((c) => c.dayId === dayId && c.forUser === u.id && c.rev === 21);
+        if (!exists) {
+          db.cards.push({
+            dayId, forUser: u.id, rev: 21, text: cardText,
+            status: cardText ? 'ok' : 'degraded',
+          });
+        }
+      }
+      db.messages = db.messages.filter((m) => !(m.dayId === dayId && m.kind !== 'card'));
+      return { purged: true };
+    },
 
     // ---- 留 ----
     async keep(dayId, uid) {

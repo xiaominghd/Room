@@ -134,6 +134,45 @@ Invoke-RestMethod -Method Post -Uri "$api/v1/door/knock" -Headers $h -ContentTyp
 $feed = Invoke-RestMethod -Uri "$api/v1/feed?after=0" -Headers $h
 Check '带卡开门后能看到消息' 'True' ($feed.items.Count -gt 0)
 
+Write-Host "`n== 7. 负向：锁定 / 空句子 / 撤回窗口 / 重复注册 ==" -ForegroundColor Cyan
+
+# 第 21 天之后不能再取消留
+try {
+  Invoke-RestMethod -Method Delete -Uri "$api/v1/days/$d21/keep" -Headers $h -ErrorAction Stop | Out-Null
+  Check '第 21 天后取消留' '被拒绝' '竟然允许了'
+} catch {
+  Check '第 21 天后取消留' 'locked' ($_.ErrorDetails.Message | ConvertFrom-Json).error.code
+}
+
+# 关门那句不能是空白
+try {
+  Invoke-RestMethod -Method Post -Uri "$api/v1/door/close" -Headers $h -ContentType 'application/json' `
+    -Body (@{ line = '   ' } | ConvertTo-Json -Compress) -ErrorAction Stop | Out-Null
+  Check '关门那句为空' '被拒绝' '竟然允许了'
+} catch {
+  Check '关门那句为空' 'empty_line' ($_.ErrorDetails.Message | ConvertFrom-Json).error.code
+}
+
+# 3 分钟前的消息撤不回（越过 2 分钟窗口）
+$uid = (Sql "select id from users where phone='$phone';").Trim()
+Sql "insert into messages (room_id, day_id, seq, sender_id, kind, body, client_id, created_at) values ('$room', $day10, 90, '$uid', 'text', '旧消息', 'story-old-1', now() - interval '3 minutes');" | Out-Null
+$oldId = (Sql "select id from messages where room_id='$room' and client_id='story-old-1';").Trim()
+try {
+  Invoke-RestMethod -Method Post -Uri "$api/v1/messages/$oldId/recall" -Headers $h -ErrorAction Stop | Out-Null
+  Check '3 分钟前的消息撤回' '被拒绝' '竟然撤回了'
+} catch {
+  Check '3 分钟前的消息撤回' 'cannot_recall' ($_.ErrorDetails.Message | ConvertFrom-Json).error.code
+}
+
+# 同一个手机号不能注册两次
+try {
+  Invoke-RestMethod -Method Post -Uri "$api/v1/auth/register" -ContentType 'application/json' `
+    -Body (@{ phone = $phone; password = '12345678' } | ConvertTo-Json -Compress) -ErrorAction Stop | Out-Null
+  Check '同一手机号注册两次' '被拒绝' '竟然成功'
+} catch {
+  Check '同一手机号注册两次' 'phone_taken' ($_.ErrorDetails.Message | ConvertFrom-Json).error.code
+}
+
 Write-Host "`n== 结果 ==" -ForegroundColor Cyan
 $rows | Format-Table -AutoSize | Out-String -Width 120 | Write-Host
 $bad = ($rows | Where-Object { $_.'结论' -eq '✗' }).Count

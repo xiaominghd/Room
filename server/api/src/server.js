@@ -16,6 +16,8 @@ const DELETE_AFTER_SECONDS = Number.isFinite(deleteSeconds) && deleteSeconds > 0
   : D.DELETE_AFTER_SECONDS;
 // 临时密码只能由运维用这条口令发；不设就相当于没有这个接口
 const ADMIN_TOKEN = process.env.ROOM_ADMIN_TOKEN || '';
+// 21 天清理默认 dry-run（只打日志）；确认后设 PURGE_ENABLED=1 才会真删
+const PURGE_ENABLED = process.env.PURGE_ENABLED === '1';
 const LOGIN_LIMIT = { attempts: 5, windowMs: 15 * 60 * 1000 };
 const JOIN_LIMIT = { attempts: 10, windowMs: 60 * 60 * 1000 };
 
@@ -888,7 +890,7 @@ async function main() {
     }
   });
 
-  // ---- 注销到期执行 ----
+  // ---- 定时清理：注销到期 + 21 天原文 ----
   // 起服务先扫一次，之后每小时一次。单实例够用；多实例要换成分发锁。
   async function sweepDeletions() {
     try {
@@ -904,8 +906,41 @@ async function main() {
       console.error('[api] 注销扫描', e.message);
     }
   }
+
+  // 21 天：到期的天按 purge_day 的语义处理（有人留不动；没人留定型 + 删原文）。
+  // 默认 dry-run，只看不删；真要执行得设 PURGE_ENABLED=1。
+  async function sweepDays() {
+    try {
+      const cutoff = D.dateMinusDays(D.todayIn(TZ), 21);
+      const due = await repo.daysDueForPurge(cutoff);
+      if (!due.length) return;
+      // PG 的 date 会回来成 Date（本地零点），日志里统一成 YYYY-MM-DD
+      const dayStr = (v) => {
+        if (typeof v === 'string') return v.slice(0, 10);
+        const dt = new Date(v);
+        const p = (n) => String(n).padStart(2, '0');
+        return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+      };
+      if (!PURGE_ENABLED) {
+        const sample = due.slice(0, 5).map((d) => dayStr(d.day)).join(', ');
+        console.log(`[api] (dry-run) ${due.length} 天到期待清理：${sample}${due.length > 5 ? ' …' : ''}`);
+        return;
+      }
+      for (const d of due) {
+        const r = await repo.purgeDay(d.id, null);
+        if (r && r.purged) console.log(`[api] 已清理 ${dayStr(d.day)}`);
+      }
+    } catch (e) {
+      console.error('[api] 清理扫描', e.message);
+    }
+  }
+
   await sweepDeletions();
-  setInterval(sweepDeletions, 60 * 60 * 1000).unref();
+  await sweepDays();
+  setInterval(async () => {
+    await sweepDeletions();
+    await sweepDays();
+  }, 60 * 60 * 1000).unref();
 
   server.listen(PORT, () => console.log(`[api] http://127.0.0.1:${PORT}`));
 }

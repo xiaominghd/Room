@@ -778,3 +778,42 @@ test('撤回窗口：内存实现也认 2 分钟', async () => {
   });
   assert.ok(await repo.recallMessage(fresh.id, 'u1'), '2 分钟内应该能撤');
 });
+
+test('21 天清理：没人留就删原文并落 rev=21 降级卡；有人留不动', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '清理房', joinCode: null });
+  const u = await repo.createUser({ phone: '13800000090', passwordHash: 'x' });
+  await repo.setUserRoom(u.id, room.id, 1, '甲');
+
+  // 没人留的一天
+  const day1 = await repo.ensureDay(room.id, '2026-01-01');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day1.id, seq: 1, senderId: u.id, kind: 'text', body: '会消失', clientId: 'pg-1',
+  });
+  const r1 = await repo.purgeDay(day1.id, null);
+  assert.equal(r1.purged, true);
+  assert.equal((await repo.listMessages(room.id, 0, 10)).length, 0, '原文应该删干净');
+
+  const cards = await repo.cardsOf(day1.id);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].rev, 21);
+  assert.equal(cards[0].status, 'degraded');
+  assert.equal(cards[0].text, null);
+
+  // 有人留的一天
+  const day2 = await repo.ensureDay(room.id, '2026-01-02');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day2.id, seq: 2, senderId: u.id, kind: 'text', body: '留下', clientId: 'pg-2',
+  });
+  await repo.keep(day2.id, u.id);
+  const r2 = await repo.purgeDay(day2.id, null);
+  assert.equal(r2.purged, false);
+  assert.equal(r2.reason, 'kept');
+  assert.equal((await repo.listMessages(room.id, 0, 10)).length, 1, '留过的原文不动');
+  assert.equal((await repo.cardsOf(day2.id)).length, 0, '留过的那天不写 21 版');
+
+  // 截止线：只挑 <= cutoff 的天
+  const due = await repo.daysDueForPurge('2026-01-01');
+  assert.equal(due.length, 1);
+  assert.equal(due[0].day, '2026-01-01');
+});

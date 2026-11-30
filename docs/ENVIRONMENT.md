@@ -140,7 +140,7 @@ docker compose exec db pg_isready -U room -d room
 docker compose exec db psql -U room -d room -c "\dt"
 ```
 
-应当看到 10 张表。再看几条关键约束：
+应当看到 11 张表。再看几条关键约束：
 
 ```powershell
 docker compose exec db psql -U room -d room -c "\d day_keeps"

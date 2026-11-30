@@ -133,7 +133,8 @@ curl.exe -H "authorization: Bearer 你的token" http://127.0.0.1:8080/v1/days/20
 | 发一条空消息 | 被拒（`empty`） |
 | 撤一条 2 分钟前的消息 | 被拒（`cannot_recall`） |
 
-`server/verify.sql` 里已经把「数据库层的 11 条约束 + 2 条 purge_day 行为」写好了，`verify-story.ps1` 覆盖了接口层的 6 条。
+`server/verify.sql` 里已经把「数据库层的 11 条约束 + 2 条 purge_day 行为」写好了，`verify-story.ps1` 覆盖了接口层的 7 条
+（`window_closed`、`locked`、`door_closed`、`no_card`、`empty_line`、`cannot_recall`、`phone_taken`）。
 
 ---
 
@@ -204,8 +205,8 @@ from days d order by d.day;
 
 ```powershell
 node _design/smoke.js                      # 界面：116 项
-node server/api/test/api.test.js           # 接口：11 项
-powershell -File server/scripts/verify-story.ps1   # 业务规则：18 项
+node server/api/test/api.test.js           # 接口：41 项
+powershell -File server/scripts/verify-story.ps1   # 业务规则：22 项
 docker cp server/verify.sql room-db:/tmp/ && docker exec room-db psql -U room -d room -f /tmp/verify.sql   # 约束：11 条 + 2 条行为
 ```
 

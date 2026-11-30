@@ -10,8 +10,8 @@
 
 | 目录 | 是什么 |
 |---|---|
-| [docs/](docs) | 文档。产品规则的唯一事实源是 [docs/PRD-v4.md](docs/PRD-v4.md)（v4.1） |
-| [demo/](demo) | **网页版原型**：23 屏、房间 18 个状态、9 个弹层，双击就能跑，交互已按 PRD 串通 |
+| [docs/](docs) | 文档。产品规则的唯一事实源是 [docs/PRD-v4.md](docs/PRD-v4.md)（v4.7） |
+| [demo/](demo) | **网页版原型**：24 屏、房间 18 个状态、12 个弹层，双击就能跑，交互已按 PRD 串通 |
 | [app/](app) | 旧的 React Native / Expo 原型（v2 模型，未按 v4 改，只作工程骨架参考） |
 | [_design/](_design) | 设计源 `room-app-wireframe.kui.fig`（34 个画板）与解析产物 |
 
@@ -39,7 +39,7 @@
 | [docs/DEV-PLAN.md](docs/DEV-PLAN.md) | **开发计划**：对照 PRD 的 79 条差异与六个阶段 |
 | [docs/STATE.md](docs/STATE.md) | 进度与待办 |
 | [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) | 后端环境搭建（Docker + Postgres，可交给别人执行） |
-| [server/api/README.md](server/api/README.md) | API：24 个接口、零依赖启动、41 项测试 |
+| [server/api/README.md](server/api/README.md) | API：24 个接口、零依赖启动、42 项测试 |
 | [docs/VERIFY.md](docs/VERIFY.md) | **怎么检验后端对不对**：一条命令跑 21 天故事 + 五个办法 |
 | [docs/AGREEMENTS.md](docs/AGREEMENTS.md) | 工作约定 |
 
@@ -47,11 +47,11 @@
 
 ```
 node _design/smoke.js        # 逻辑：页面切换、门、卡片、21 天、留一天、特别记忆
-node _design/check_dom.py    # 结构：页面/弹层必须都在 #screen 里
+python _design/check_dom.py  # 结构：页面/弹层必须都在 #screen 里
 ```
 
 ## 状态
 
 - 产品规则：`docs/PRD-v4.md` v4.7 已定，§13 还剩两条未定
 - 界面：网页原型可用；真机 App 按 v4 搭完形态，功能只接通一部分（见 `docs/NOW.md`）
-- 后端：`server/` 跑通（24 个路由、41 项测试；账号与会话、图片/语音都齐了）
+- 后端：`server/` 跑通（24 个路由、42 项测试；账号与会话、图片/语音、21 天清理骨架都齐了）
