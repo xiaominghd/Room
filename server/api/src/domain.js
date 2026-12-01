@@ -36,6 +36,14 @@ export function shouldPurge(age) {
   return age >= 21;
 }
 
+/** 把 date 列（PG 会回来成 Date）统一成 YYYY-MM-DD */
+export function toYmd(v) {
+  if (typeof v === 'string') return v.slice(0, 10);
+  const dt = new Date(v);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+}
+
 /** 能不能留：第 1 天到第 20 天（窗口 [D+1, D+21)） */
 export function canKeep(age) {
   return age >= 1 && age < 21;

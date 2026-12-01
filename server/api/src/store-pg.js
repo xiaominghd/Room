@@ -186,6 +186,10 @@ export async function createPgRepo(connectionString) {
       const row = await one(`update rooms set seq_counter = seq_counter + 1 where id=$1 returning seq_counter as s`, [rid]);
       return row.s;
     },
+    async currentSeq(rid) {
+      const row = await one(`select seq_counter as s from rooms where id=$1`, [rid]);
+      return row ? Number(row.s) : 0;
+    },
 
     // ---- 消息 ----
     async insertMessage(m) {
@@ -206,11 +210,23 @@ export async function createPgRepo(connectionString) {
       );
     },
     async listMessages(rid, afterSeq, limit) {
+      // 留过 / 到期的那天已经收走，房间不再返回；撤回的也不返回
+      return many(
+        `select m.id, m.seq, m.kind, m.body, m.media_id as "mediaId", m.voice_sec as "voiceSec",
+                m.sender_id as "senderId", m.recalled_at as "recalledAt", m.created_at as "createdAt"
+         from messages m
+         join days d on d.id = m.day_id
+         where m.room_id=$1 and m.seq > $2
+           and d.anchor_seq is null and m.recalled_at is null
+         order by m.seq asc limit $3`, [rid, afterSeq, limit]
+      );
+    },
+    /** 某一天的全部原文（含已收走的；看原文用） */
+    async messagesOfDay(dayId) {
       return many(
         `select id, seq, kind, body, media_id as "mediaId", voice_sec as "voiceSec",
                 sender_id as "senderId", recalled_at as "recalledAt", created_at as "createdAt"
-         from messages where room_id=$1 and seq > $2
-         order by seq asc limit $3`, [rid, afterSeq, limit]
+         from messages where day_id=$1 order by seq asc`, [dayId]
       );
     },
     async markCardsDelivered(rid, uid) {
@@ -317,7 +333,21 @@ export async function createPgRepo(connectionString) {
     /** 直接调 schema 里的 purge_day：有人留不动，没人留定型 + 删原文 */
     async purgeDay(dayId, cardText = null) {
       await pool.query(`select purge_day($1, $2)`, [dayId, cardText]);
+      // 到期那天要在房间里留一行：位置取房间当前水位
+      await pool.query(
+        `update days set anchor_seq = coalesce(anchor_seq, (select seq_counter from rooms r where r.id = days.room_id))
+         where id=$1`, [dayId]
+      );
       return { purged: true };
+    },
+    /** 留过的当天把这一天收走：在时间线上留一个位置 */
+    async closeDay(dayId, anchorSeq) {
+      await pool.query(`update days set anchor_seq = coalesce(anchor_seq, $2) where id=$1`, [dayId, anchorSeq]);
+      return true;
+    },
+    async openDay(dayId) {
+      await pool.query(`update days set anchor_seq = null where id=$1`, [dayId]);
+      return true;
     },
 
     // ---- 留 ----

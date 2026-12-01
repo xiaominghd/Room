@@ -10,8 +10,9 @@
 
 - 阶段 0：**完成**（README v4.7 / 24 屏、STATE 归档、VERIFY/ENVIRONMENT 数字、verify-story 补 4 条负向，
   22 项；测试端口随机化；`phase0.edge.mjs` 8 项边界全过，顺带修了「数字手机号被当成合法号」）
-- 阶段 1：**进行中**（已完成：定时任务框架、21 天清理 dry-run、内存 `purgeDay` 对齐、降级卡；
-  未完成：日期行/留过收走、7/14 压缩、媒体原图清理）
+- 阶段 1：**进行中**（已完成：定时任务框架、21 天清理 dry-run、内存 `purgeDay` 对齐、降级卡、
+  留过/到期收走原文、`anchor_seq` 日期行、`/v1/room/timeline`、`/v1/days/:date/originals`；
+  未完成：7/14 两次压缩、媒体原图清理、时间线分页）
 - 其余阶段：未开始
 
 ---

@@ -235,7 +235,7 @@ async function main() {
   // ---- E-08 文档基线：不该再出现旧数字 ----
   await check('E-08', '文档基线：旧版本号 / 旧屏数 / 旧表数 / 旧测试数', async () => {
     const files = ['README.md', 'docs/NOW.md', 'docs/VERIFY.md', 'docs/ENVIRONMENT.md', 'server/api/README.md'];
-    const stale = ['v4.1', '23 屏', '10 张表', '接口：11 项', '业务规则：18 项', '35 项', '41 项'];
+    const stale = ['v4.1', '23 屏', '10 张表', '接口：11 项', '业务规则：18 项', '35 项', '41 项', '42 项'];
     const hits = [];
     for (const f of files) {
       const text = fs.readFileSync(path.join(repoRoot, f), 'utf8');

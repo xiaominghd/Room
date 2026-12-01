@@ -246,6 +246,46 @@ async function main() {
     return `上传/发消息/取图 201/201/200（${back.length}B），关门后 ${closed.status}`;
   });
 
+  await check('PG-13', '留过：从房间收走、时间线出日期行、原文还能看；撤了回房间', async () => {
+    const u = await newUser();
+    const tok = u.data.token;
+    const st = await req('GET', '/v1/room/state', undefined, { tok });
+    const room = st.data.room.id;
+    const today = String(st.data.today).slice(0, 10);
+    const d3 = new Date(`${today}T00:00:00Z`);
+    d3.setUTCDate(d3.getUTCDate() - 3);
+    const date = d3.toISOString().slice(0, 10);
+
+    const uid = psql(`select id from users where phone='${u.phone}'`).split('\n')[0].trim();
+    psql(`insert into days (room_id, day) values ('${room}', '${date}') on conflict do nothing`);
+    const dayId = psql(`select id from days where room_id='${room}' and day='${date}'`).split('\n')[0].trim();
+    psql(`insert into messages (room_id, day_id, seq, sender_id, kind, body, client_id)
+          values ('${room}', ${dayId}, 777, '${uid}', 'text', '三天前的原文', 'pg13-1')`);
+
+    const keep = await req('POST', `/v1/days/${date}/keep`, undefined, { tok });
+    expect(keep.status === 200, '200 留', `HTTP ${keep.status}/${keep.data?.error?.code}`);
+
+    const feed = await req('GET', '/v1/feed?after=0', undefined, { tok });
+    expect(!feed.data.items.some((m) => m.body === '三天前的原文'), 'feed 不再返回那天的消息',
+      JSON.stringify(feed.data.items.map((m) => m.body)));
+
+    const tl = await req('GET', '/v1/room/timeline', undefined, { tok });
+    const marker = (tl.data.items || []).find((i) => i.type === 'day' && i.day === date);
+    expect(marker && marker.state === 'kept', 'timeline 里有 kept 日期行', JSON.stringify(tl.data.items));
+
+    const orig = await req('GET', `/v1/days/${date}/originals`, undefined, { tok });
+    expect(orig.status === 200 && orig.data.items.some((m) => m.body === '三天前的原文'), '原文还能看',
+      `HTTP ${orig.status}/${orig.data?.error?.code}`);
+
+    const un = await req('DELETE', `/v1/days/${date}/keep`, undefined, { tok });
+    expect(un.status === 200, '200 撤', `HTTP ${un.status}`);
+    const back = await req('GET', '/v1/feed?after=0', undefined, { tok });
+    expect(back.data.items.some((m) => m.body === '三天前的原文'), '撤了之后回到房间',
+      JSON.stringify(back.data.items.map((m) => m.body)));
+
+    return '留→房间收走 + timeline kept + 原文可取；撤→回房间';
+  });
+
   // ---- 输出 ----
   const width = (s) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 2 : 1), 0);
   const pad = (s, w) => s + ' '.repeat(Math.max(0, w - width(s)));

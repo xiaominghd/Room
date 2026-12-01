@@ -835,3 +835,46 @@ test('21 天清理：没人留就删原文并落 rev=21 降级卡；有人留不
   assert.equal(due.length, 1);
   assert.equal(due[0].day, '2026-01-01');
 });
+
+test('留过 / 撤回留 / 到期：消息从房间收走，原文只在「看原文」里', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '收走房', joinCode: null });
+  const u = await repo.createUser({ phone: '13800000091', passwordHash: 'x' });
+  await repo.setUserRoom(u.id, room.id, 1, '甲');
+  const day = await repo.ensureDay(room.id, '2026-01-05');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 1, senderId: u.id, kind: 'text', body: '那天的原文', clientId: 'k-1',
+  });
+
+  // 留：收走
+  await repo.keep(day.id, u.id);
+  await repo.closeDay(day.id, 1);
+  assert.equal((await repo.listMessages(room.id, 0, 10)).length, 0, '房间里不再出现');
+  assert.equal((await repo.messagesOfDay(day.id)).length, 1, '原文还在，只是收进了「看原文」');
+
+  // 两个人一起撤：放回房间
+  await repo.unkeep(day.id, u.id);
+  await repo.openDay(day.id);
+  assert.equal((await repo.listMessages(room.id, 0, 10)).length, 1, '撤了之后回到房间');
+
+  // 到期：收走并在时间线上留位置
+  const purged = await repo.purgeDay(day.id, null);
+  assert.equal(purged.purged, true);
+  const closed = await repo.getDay(room.id, '2026-01-05');
+  assert.ok(closed.anchorSeq != null, '到期那天应该有 anchor_seq');
+  assert.equal((await repo.listMessages(room.id, 0, 10)).length, 0, '到期后房间也看不到');
+});
+
+test('撤回的消息不再出现在房间里', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '撤回房', joinCode: null });
+  const u = await repo.createUser({ phone: '13800000092', passwordHash: 'x' });
+  await repo.setUserRoom(u.id, room.id, 1, '甲');
+  const day = await repo.ensureDay(room.id, '2026-01-06');
+  const m = await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 1, senderId: u.id, kind: 'text', body: '待撤回', clientId: 'r-1',
+  });
+  assert.equal((await repo.listMessages(room.id, 0, 10)).length, 1);
+  await repo.recallMessage(m.id, u.id);
+  assert.equal((await repo.listMessages(room.id, 0, 10)).length, 0, '撤回后不该再出现在 feed');
+});

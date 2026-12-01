@@ -28,7 +28,7 @@ cd server/api
 node test/api.test.js
 ```
 
-42 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
+44 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
 改密码 / 换手机号 / 注销冷却与撤销 / 单设备顶号 / 登录限流 / 临时密码强制改密 / 图片与语音 / 21 天清理 /
 以及对抗性测试找出的 14 个问题的回归（非字符串密码、超长 clientId、脏 quoteId、控制字符、零宽字符、
 撤卡、重名、非数字 id、假日期、空格密码、members 泄露、脏 after、请求体上限）。
@@ -63,9 +63,9 @@ cd server && docker compose up -d     # 先起 room-db + room-api
 cd api && node test/pg.check.mjs      # 默认 http://127.0.0.1:8080
 ```
 
-12 项：默认名撞车、撤回门卡、脏 `quoteId`、NUL/控制字符、`clientId` 长度、非字符串密码、
-假日期、脏 `after`、注销后的房间、并发关门、图片上传与取回。这些只有真库能证明（唯一索引、复合外键、
-UTF-8 编码、bigint 转换），内存模式测不出来。
+13 项：默认名撞车、撤回门卡、脏 `quoteId`、NUL/控制字符、`clientId` 长度、非字符串密码、
+假日期、脏 `after`、注销后的房间、并发关门、图片上传与取回、留过收走与原文。这些只有真库能证明
+（唯一索引、复合外键、UTF-8 编码、bigint 转换），内存模式测不出来。
 
 ### 阶段 0 的极端案例（真库）
 
@@ -111,14 +111,16 @@ node test/phase0.edge.mjs     # 8 项：空白/零宽、120 秒边界、第 20/2
 | POST | `/v1/messages` | 发消息：`kind=text`（≤2000 字）/ `image`（带 `mediaId`）/ `voice`（`mediaId` + 1–60 秒）；`clientId` 幂等；关门时 409 |
 | POST | `/v1/media?kind=image\|voice` | 传图片 / 语音：body 就是文件本身，`content-type` 决定格式；图片 ≤10MB、语音 ≤5MB；返回 `media.id` |
 | GET | `/v1/media/:id` | 取图 / 取语音：按「调用者能看到的那条消息」鉴权；撤回 404，关门的人 403 |
-| GET | `/v1/feed?after=` | 补拉；**关门的人返回空**；图片 / 语音带 `mediaId`、`voiceSec` |
-| GET | `/v1/stream?token=` | **实时推送（SSE）**：对方发消息、门开关、撤回都会推过来；关门的人不推 |
+| GET | `/v1/feed?after=` | 补拉；**关门的人返回空**；图片 / 语音带 `mediaId`、`voiceSec`；留过/到期的天不再返回 |
+| GET | `/v1/room/timeline?limit=` | 房间时间线：消息 + 「留过 / 已收进相册」的日期行，按 seq 排 |
+| GET | `/v1/stream?token=` | **实时推送（SSE）**：对方发消息、门开关、撤回、某天收走都会推过来；关门的人不推 |
 | POST | `/v1/messages/:id/recall` | 2 分钟内可撤 |
 | POST | `/v1/door/close` | 关门那句不能空、≤24 字 |
 | POST | `/v1/door/knock` | 开门必须带卡，卡片进消息流 |
-| GET | `/v1/days/:date` | 那一天的日记、此刻、留的状态 |
-| POST | `/v1/days/:date/keep` | 留（第 1–20 天） |
-| DELETE | `/v1/days/:date/keep` | 取消自己那一票（第 21 天后锁定） |
+| GET | `/v1/days/:date` | 那一天的日记、此刻、留的状态、`closed`（那天是否已收走） |
+| GET | `/v1/days/:date/originals` | 那天的原文，**只有留过的日子才有** |
+| POST | `/v1/days/:date/keep` | 留（第 1–20 天）；留的当下那天从房间收走 |
+| DELETE | `/v1/days/:date/keep` | 取消自己那一票（第 21 天后锁定）；两人都撤就放回房间 |
 | PUT | `/v1/days/:date/moment` | 此刻，一人一条 |
 
 ## 还没做

@@ -169,6 +169,10 @@ export function createMemoryRepo() {
       r.seqCounter += 1;
       return r.seqCounter;
     },
+    async currentSeq(rid) {
+      const r = db.rooms.find((x) => x.id === rid);
+      return r ? r.seqCounter : 0;
+    },
 
     // ---- 消息 ----
     async insertMessage(m) {
@@ -180,10 +184,16 @@ export function createMemoryRepo() {
       return db.messages.find((m) => m.roomId === rid && m.senderId === senderId && m.clientId === clientId) || null;
     },
     async listMessages(rid, afterSeq, limit) {
+      // 留过 / 到期的那天已经收走，房间不再返回；撤回的也不返回
+      const closed = new Set(db.days.filter((d) => d.anchorSeq != null).map((d) => d.id));
       return db.messages
-        .filter((m) => m.roomId === rid && m.seq > afterSeq)
+        .filter((m) => m.roomId === rid && m.seq > afterSeq && !closed.has(m.dayId) && !m.recalledAt)
         .sort((a, b) => a.seq - b.seq)
         .slice(0, limit);
+    },
+    /** 某一天的全部原文（含已收走的；看原文用） */
+    async messagesOfDay(dayId) {
+      return db.messages.filter((m) => m.dayId === dayId).sort((a, b) => a.seq - b.seq);
     },
     async markCardsDelivered(rid, uid) {
       for (const m of db.messages) {
@@ -271,6 +281,17 @@ export function createMemoryRepo() {
         .sort((a, b) => a.day.localeCompare(b.day))
         .map((d) => ({ id: d.id, roomId: d.roomId, day: d.day }));
     },
+    /** 把一天收走：在房间时间线上留下一个位置（anchor_seq） */
+    async closeDay(dayId, anchorSeq) {
+      const d = db.days.find((x) => x.id === dayId);
+      if (d && d.anchorSeq == null) d.anchorSeq = anchorSeq;
+      return d;
+    },
+    async openDay(dayId) {
+      const d = db.days.find((x) => x.id === dayId);
+      if (d) d.anchorSeq = null;
+      return d;
+    },
     /** 和 PG 的 purge_day() 同一套语义：有人留 → 不动；没人留 → 定型 rev=21 + 删原文 */
     async purgeDay(dayId, cardText = null) {
       const day = db.days.find((d) => d.id === dayId);
@@ -288,6 +309,8 @@ export function createMemoryRepo() {
         }
       }
       db.messages = db.messages.filter((m) => !(m.dayId === dayId && m.kind !== 'card'));
+      const room = db.rooms.find((r) => r.id === day.roomId);
+      if (day.anchorSeq == null) day.anchorSeq = room ? room.seqCounter : 0;
       return { purged: true };
     },
 

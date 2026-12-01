@@ -818,11 +818,52 @@ async function main() {
     const card = kept ? mine.find((c) => c.rev === 1) || mine[0] : mine.sort((a, b) => b.rev - a.rev)[0];
     return json(res, 200, {
       date, exists: true, age, kept,
+      closed: day.anchorSeq != null,
       canKeep: D.canKeep(age) && !keeps.some((k) => k.userId === user.id),
       canUnkeep: D.canUnkeep(age) && keeps.some((k) => k.userId === user.id),
       card: card ? { rev: card.rev, text: card.text } : null,
       moments, keeps: keeps.map((k) => k.userId),
     });
+  }));
+
+  // 房间时间线：还没收走的消息 + 「留过 / 已收进相册」的日期行，按 seq 排
+  on('GET', '/v1/room/timeline', guard(async (req, res, { user }) => {
+    if (!user.roomId) return json(res, 200, { items: [] });
+    const url = new URL(req.url, 'http://x');
+    const rawLimit = url.searchParams.get('limit');
+    const limit = rawLimit === null || rawLimit === '' ? 100 : Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1) return fail(res, 422, 'bad_limit', 'limit 要是正整数');
+    const cap = Math.min(limit, 200);
+
+    const msgs = await repo.listMessages(user.roomId, 0, 1000);
+    const days = await repo.daysOf(user.roomId);
+    const items = [];
+    for (const m of msgs) items.push({ type: 'message', seq: m.seq, message: m });
+    for (const d of days) {
+      if (d.anchorSeq == null) continue;
+      const keeps = await repo.keepsOf(d.id);
+      items.push({
+        type: 'day',
+        seq: Number(d.anchorSeq),
+        day: D.toYmd(d.day),
+        state: keeps.length ? 'kept' : 'archived',
+        keptByMe: keeps.some((k) => k.userId === user.id),
+      });
+    }
+    items.sort((a, b) => a.seq - b.seq);
+    return json(res, 200, { items: items.slice(-cap) });
+  }));
+
+  // 留过的那天才看得到原文（房间已经收走了，原文只从这里回来）
+  on('GET', '/v1/days/:date/originals', guard(async (req, res, { user, params }) => {
+    const date = params.date;
+    if (!D.validDate(date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
+    const day = await repo.getDay(user.roomId, date);
+    if (!day) return fail(res, 404, 'no_day', '没有这一天');
+    const keeps = await repo.keepsOf(day.id);
+    if (!keeps.length) return fail(res, 409, 'not_kept', '这一天没有留过');
+    const msgs = await repo.messagesOfDay(day.id);
+    return json(res, 200, { date, items: msgs.filter((m) => m.kind !== 'card') });
   }));
 
   on('POST', '/v1/days/:date/keep', guard(async (req, res, { user, params }) => {
@@ -833,6 +874,10 @@ async function main() {
     const day = await repo.getDay(user.roomId, date);
     if (!day) return fail(res, 404, 'no_day', '没有这一天');
     await repo.keep(day.id, user.id);
+    // 留的当下就从房间收走：那天在时间线上变成一行「留过」
+    const seq = await repo.currentSeq(user.roomId);
+    await repo.closeDay(day.id, seq);
+    broadcast(user.roomId, { type: 'day', state: 'kept', day: date, seq }, { except: user.id });
     return json(res, 200, { ok: true, kept: true });
   }));
 
@@ -844,6 +889,12 @@ async function main() {
     const day = await repo.getDay(user.roomId, date);
     if (!day) return fail(res, 404, 'no_day', '没有这一天');
     await repo.unkeep(day.id, user.id);
+    // 两个人都撤了：那一天放回房间（还没到期的话）
+    const keeps = await repo.keepsOf(day.id);
+    if (!keeps.length) {
+      await repo.openDay(day.id);
+      broadcast(user.roomId, { type: 'day', state: 'open', day: date }, { except: user.id });
+    }
     return json(res, 200, { ok: true });
   }));
 
@@ -915,12 +966,7 @@ async function main() {
       const due = await repo.daysDueForPurge(cutoff);
       if (!due.length) return;
       // PG 的 date 会回来成 Date（本地零点），日志里统一成 YYYY-MM-DD
-      const dayStr = (v) => {
-        if (typeof v === 'string') return v.slice(0, 10);
-        const dt = new Date(v);
-        const p = (n) => String(n).padStart(2, '0');
-        return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
-      };
+      const dayStr = (v) => D.toYmd(v);
       if (!PURGE_ENABLED) {
         const sample = due.slice(0, 5).map((d) => dayStr(d.day)).join(', ');
         console.log(`[api] (dry-run) ${due.length} 天到期待清理：${sample}${due.length > 5 ? ' …' : ''}`);
