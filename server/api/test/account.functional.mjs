@@ -15,14 +15,27 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
+import net from 'node:net';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const PORT = 18090;
-const EXPIRY_PORT = 18091;
+let PORT = 0;
+let EXPIRY_PORT = 0;
 const ADMIN = 'functional-admin-token';
-const base = `http://127.0.0.1:${PORT}`;
-const expiryBase = `http://127.0.0.1:${EXPIRY_PORT}`;
+let base = '';
+let expiryBase = '';
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.unref();
+    s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // 小工具
@@ -90,12 +103,14 @@ async function startServer(port, env = {}) {
     stdio: 'ignore',
   });
   for (let i = 0; i < 60; i += 1) {
+    if (child.exitCode !== null) break;
     try {
       await fetch(`http://127.0.0.1:${port}/v1/room/state`);
-      return child;
+      if (child.exitCode === null) return child;
     } catch {
-      await new Promise((r) => setTimeout(r, 100));
+      /* 还没起来 */
     }
+    await new Promise((r) => setTimeout(r, 100));
   }
   child.kill();
   throw new Error(`服务没起来：${port}（端口被占，或 server.js 启动失败）`);
@@ -108,6 +123,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------------------
 
 async function main() {
+  PORT = await freePort();
+  EXPIRY_PORT = await freePort();
+  base = `http://127.0.0.1:${PORT}`;
+  expiryBase = `http://127.0.0.1:${EXPIRY_PORT}`;
   const server = await startServer(PORT, { ROOM_ADMIN_TOKEN: ADMIN });
   const startedAt = new Date();
 

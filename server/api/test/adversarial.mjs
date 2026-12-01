@@ -14,12 +14,25 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import net from 'node:net';
 import fs from 'node:fs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const PORT = 18092;
-const base = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let base = '';
+
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.unref();
+    s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+}
 
 const rows = [];
 let bugCount = 0;
@@ -144,6 +157,8 @@ async function waitFor(pred, ms = 2000) {
 // ---------------------------------------------------------------------------
 
 async function main() {
+  PORT = await freePort();
+  base = `http://127.0.0.1:${PORT}`;
   const server = await startServer(PORT);
   const startedAt = new Date();
 
@@ -446,8 +461,9 @@ async function main() {
 
     // P-21 注销到期后，对方在成员列表里还看得到我吗（内存与 PG 不一样）
     await runProbe('P-21', '注销到期后，对方看到的房间人数', async () => {
-      const origin = 'http://127.0.0.1:18093';
-      const srv = await startServer(18093, { ACCOUNT_DELETE_SECONDS: '1' });
+      const p21 = await freePort();
+      const origin = `http://127.0.0.1:${p21}`;
+      const srv = await startServer(p21, { ACCOUNT_DELETE_SECONDS: '1' });
       try {
         const pa = newPhone();
         const pb = newPhone();

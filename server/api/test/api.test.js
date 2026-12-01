@@ -5,14 +5,28 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import net from 'node:net';
 import { pickName, hasControlChars } from '../src/domain.js';
 import { createMemoryRepo } from '../src/store-memory.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const PORT = 18080;
-const base = `http://127.0.0.1:${PORT}`;
+let PORT = 0;
+let base = '';
 const ADMIN = 'test-admin-token';
+
+/** 每次跑选一个空闲端口：端口被别的进程占着时不该连到别人身上 */
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.unref();
+    s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+}
 
 let child;
 let token = '';
@@ -37,18 +51,22 @@ async function startServer(port, env = {}) {
     stdio: 'ignore',
   });
   for (let i = 0; i < 50; i += 1) {
+    if (c.exitCode !== null) break; // 子进程已经退了（端口冲突等），别再连
     try {
       await fetch(`http://127.0.0.1:${port}/v1/room/state`);
-      return c;
+      if (c.exitCode === null) return c;
     } catch {
-      await new Promise((r) => setTimeout(r, 100));
+      /* 还没起来 */
     }
+    await new Promise((r) => setTimeout(r, 100));
   }
   c.kill();
   throw new Error(`服务没起来：${port}`);
 }
 
 test.before(async () => {
+  PORT = await freePort();
+  base = `http://127.0.0.1:${PORT}`;
   child = await startServer(PORT, { ROOM_ADMIN_TOKEN: ADMIN });
 });
 

@@ -20,7 +20,7 @@
 | `UI-STRUCTURE.md` | 24 个页面逐屏结构、状态、文案 |
 | `APP-PAGES.md` | 页面清单、状态机、错误提示 |
 | `COPY.md` | 全站文案 150+ 句 |
-| `DATA-MODEL.md` v0.2 | 10 张表 + 4 个函数 + 字段解释 |
+| `DATA-MODEL.md` v0.2 | 10 张业务表 + sessions + 4 个函数 + 字段解释 |
 | `PLAIN-MODEL.md` | 给非技术看的白话版数据模型 |
 | `ENVIRONMENT.md` | 后端环境从零到验收 |
 | `VERIFY.md` | 怎么自己验证 |
@@ -98,10 +98,11 @@ node partner.mjs close "今晚到这儿"
 
 ```
 node _design/smoke.js                        界面 116 项
-node server/api/test/api.test.js             接口 35 项
-powershell -File server/scripts/verify-story.ps1   业务规则 18 项
+node server/api/test/api.test.js             接口 42 项
+powershell -File server/scripts/verify-story.ps1   业务规则 22 项
 docker exec room-db psql -f /tmp/verify.sql  数据库约束 11 条 + 2 条行为
 node server/api/test/pg.check.mjs             真库定向 12 项（需 docker compose）
+node server/api/test/phase0.edge.mjs          阶段 0 边界 8 项（需 docker compose）
 ```
 
 ## 六、还没做的（按大小）

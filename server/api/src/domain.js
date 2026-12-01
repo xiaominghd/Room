@@ -122,9 +122,9 @@ export function validJoinCode(code) {
   return /^[2-9A-Z]{6}$/.test(code || '') && !/[01IOL]/.test(code);
 }
 
-/** 手机号 */
+/** 手机号（只收字符串：数字 13680000001 不该被正则 coerce 成合法号） */
 export function validPhone(p) {
-  return /^1[3-9]\d{9}$/.test(p || '');
+  return typeof p === 'string' && /^1[3-9]\d{9}$/.test(p);
 }
 
 /** 密码至少 8 位，且不能全是空白 */
