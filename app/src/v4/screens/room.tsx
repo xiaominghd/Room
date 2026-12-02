@@ -3,6 +3,7 @@ import {
   StatusBar,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   PanResponder,
   Platform,
@@ -88,6 +89,23 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [roomName, setRoomName] = useState('我们的房间');
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const listRef = useRef<FlatList<Row>>(null);
+  const [kbOpen, setKbOpen] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKbOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKbOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  // 键盘弹起时列表往上浮：让最近的一条消息紧贴输入框上方，而不是被挡住
+  useEffect(() => {
+    if (!kbOpen) return;
+    const t = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 90);
+    return () => clearTimeout(t);
+  }, [kbOpen]);
 
   const merge = useCallback((incoming: Msg[]) => {
     setRows((prev) => {
