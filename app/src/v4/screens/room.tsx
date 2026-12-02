@@ -264,6 +264,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   ).current;
 
   return (
+    <View style={{ flex: 1 }}>
     <KeyboardAvoidingView
       style={[st.page, { paddingBottom: kbPad }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -398,32 +399,41 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         </View>
       ) : null}
 
-      {/* 半关层：写关门那句 */}
+      {/* 半关层：写关门那句（放在 KAV 外面，用 kbPad 自己定位，键盘不会盖住按钮） */}
+    </KeyboardAvoidingView>
+
       {door === 'half' ? (
-        <View style={st.halfLayer}>
+        <View style={[st.halfLayer, { paddingBottom: kbPad }]}>
           <Pressable style={{ flex: 1 }} onPress={() => { setLine(''); setDoor(halfFrom); }} />
-          <View style={[st.halfSheet, { paddingBottom: 38 }]}>
+          <View style={st.halfSheet}>
+            <Text style={st.halfTitle}>关门之前</Text>
             <TextInput
               style={st.halfInput}
               value={line}
               onChangeText={setLine}
-              placeholder="关门之前，说点什么吧"
+              placeholder="说一句，门就关"
               placeholderTextColor={C.ink3}
               maxLength={24}
               autoFocus
+              returnKeyType="done"
             />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 18 }}>
-              <Pressable onPress={() => { setLine(''); setDoor(halfFrom); }} hitSlop={10}>
+            <Text style={st.halfHint}>关门之后，对方发不进来消息</Text>
+            <View style={st.halfActions}>
+              <Pressable
+                onPress={() => { setLine(''); setDoor(halfFrom); }}
+                hitSlop={10}
+                style={st.halfBtnGhost}
+              >
                 <Text style={st.halfBtn}>算了</Text>
               </Pressable>
-              <Pressable onPress={doClose} hitSlop={10}>
-                <Text style={[st.halfBtn, { color: C.rust }]}>关</Text>
+              <Pressable onPress={doClose} hitSlop={10} style={st.halfBtnMain}>
+                <Text style={st.halfBtnMainTx}>关门</Text>
               </Pressable>
             </View>
           </View>
         </View>
       ) : null}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -455,7 +465,7 @@ const st = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: C.line2,
     paddingHorizontal: 12,
-    paddingBottom: 10,
+    paddingBottom: 20,
     paddingTop: 2,
     backgroundColor: C.bg,
   },
@@ -541,7 +551,26 @@ const st = StyleSheet.create({
     backgroundColor: 'rgba(20,17,12,0.35)',
     justifyContent: 'flex-end',
   },
-  halfSheet: { backgroundColor: C.bg, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20 },
+  halfSheet: {
+    backgroundColor: C.bg,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 16,
+  },
+  halfTitle: { fontSize: 13, color: C.ink2, letterSpacing: 1, marginBottom: 10 },
+  halfHint: { marginTop: 8, fontSize: 11, color: C.ink3 },
+  halfActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
+  halfBtnGhost: {
+    flex: 1, height: 46, borderRadius: 999, borderWidth: 1, borderColor: C.line,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  halfBtnMain: {
+    flex: 1, height: 46, borderRadius: 999, backgroundColor: C.dark,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  halfBtnMainTx: { fontSize: 15, color: C.bg, fontWeight: '600' },
   halfInput: {
     height: 48,
     borderRadius: R.md,
