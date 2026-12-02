@@ -558,6 +558,8 @@ const st = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 18,
     paddingBottom: 16,
+    // 和键盘之间再留一点距离，不要贴着
+    marginBottom: 16,
   },
   halfTitle: { fontSize: 13, color: C.ink2, letterSpacing: 1, marginBottom: 10 },
   halfHint: { marginTop: 8, fontSize: 11, color: C.ink3 },
