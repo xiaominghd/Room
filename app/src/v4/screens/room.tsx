@@ -305,21 +305,23 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               delayLongPress={420}
               style={[st.row, mine ? { alignSelf: 'flex-end', alignItems: 'flex-end' } : { alignSelf: 'flex-start' }]}
             >
-              <View style={[st.bubble, mine ? st.bubbleMine : st.bubbleTheirs]}>
-                {item.kind === 'card' ? <Text style={st.cardTag}>卡片</Text> : null}
-                {item.kind === 'image' && item.mediaId ? (
+              {item.kind === 'image' ? (
+                item.mediaId ? (
                   <MediaImage mediaId={item.mediaId} />
-                ) : item.kind === 'image' ? (
-                  <View style={st.imgPlaceholder}>
-                    <Text style={st.meta}>{item.pending ? '发送中' : '图片'}</Text>
-                  </View>
                 ) : (
+                  <View style={[st.img, st.imgPlaceholder]}>
+                    <Text style={st.imgFallbackTx}>{item.pending ? '发送中…' : '图片'}</Text>
+                  </View>
+                )
+              ) : (
+                <View style={[st.bubble, mine ? st.bubbleMine : st.bubbleTheirs]}>
+                  {item.kind === 'card' ? <Text style={st.cardTag}>卡片</Text> : null}
                   <Text style={[st.msgTx, mine && { color: C.white }]}>
                     {item.recalledAt ? '已撤回' : item.kind === 'voice' ? '0:12' : item.body}
                   </Text>
-                )}
-              </View>
-              {item.pending ? <Text style={st.meta}>发送中</Text> : null}
+                </View>
+              )}
+              {item.pending && item.kind !== 'image' ? <Text style={st.meta}>发送中</Text> : null}
               {item.failed ? <Text style={[st.meta, { color: C.rust }]}>发送失败 · 重发</Text> : null}
             </Pressable>
           );
