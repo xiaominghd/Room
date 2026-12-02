@@ -4,7 +4,13 @@
   const $ = (id) => document.getElementById(id);
   const state = { token: '', me: null, room: null, items: [], es: null };
 
-  const base = () => ($('lvBase').value || '').replace(/\/+$/, '') || 'http://127.0.0.1:8080';
+  // 后端地址：留空就跟页面同主机（从 10.x 打开就连 10.x:8080，从本机打开就连本机）。
+  const base = () => {
+    const v = ($('lvBase').value || '').trim().replace(/\/+$/, '');
+    if (v) return v;
+    const host = (typeof location !== 'undefined' && location.hostname) || '127.0.0.1';
+    return `http://${host}:8080`;
+  };
   const esc = (s) => String(s || '').replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
 
   function say(text, bad) {
@@ -160,4 +166,10 @@
   });
 
   bind('lvRefresh', refresh);
+
+  // 回车直接登录，省得以为没反应
+  ['lvPhone', 'lvPass'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('lvLogin').click(); });
+  });
 })();
