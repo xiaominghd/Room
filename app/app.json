@@ -1,4 +1,4 @@
-﻿{
+{
   "expo": {
     "name": "房间",
     "slug": "room",
@@ -8,6 +8,14 @@
     "android": {
       "package": "com.demo.room",
       "softwareKeyboardLayoutMode": "resize"
-    }
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "允许「房间」访问相册，用来发图片。"
+        }
+      ]
+    ]
   }
 }

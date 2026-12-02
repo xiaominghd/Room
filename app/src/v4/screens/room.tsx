@@ -1,7 +1,8 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StatusBar,
   FlatList,
+  Image,
   KeyboardAvoidingView,
   PanResponder,
   Platform,
@@ -11,11 +12,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { C, R } from '../theme';
 import { TOP_INSET, useKeyboardPad } from '../ui';
 import { useNav } from '../nav';
-import { api, ApiError, Msg, openStream } from '../api';
+import { api, ApiError, Msg, openStream, uploadImage, getBase, getToken } from '../api';
 
 type Row = Msg & { pending?: boolean; failed?: boolean; clientId?: string };
 type DoorState = 'open' | 'half' | 'closed';
@@ -34,6 +36,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [closedLine, setClosedLine] = useState('');
   const [doorCard, setDoorCard] = useState(false);
   const [busyDoor, setBusyDoor] = useState(false);
+  const [sendingImg, setSendingImg] = useState(false);
   const [opened, setOpened] = useState(false);
   const [roomName, setRoomName] = useState('我们的房间');
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
@@ -104,6 +107,44 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     );
     return close;
   }, [merge, me.id]);
+
+  async function pickImage() {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      nav.say('需要相册权限');
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+    });
+    if (res.canceled || !res.assets?.length) return;
+    const asset = res.assets[0];
+    const clientId = 'img-' + Date.now();
+    const temp = -Date.now();
+    setRows((p) => [...p, {
+      id: temp, seq: temp, kind: 'image', body: null, senderId: me.id,
+      pending: true, clientId,
+    } as Row]);
+    setSendingImg(true);
+    try {
+      const name = String(asset.fileName || asset.uri || '').toLowerCase();
+      const mime = asset.mimeType
+        || (name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+      const media = await uploadImage(asset.uri, mime);
+      const r = await api.sendImage(media.id, clientId);
+      setRows((p) =>
+        p.filter((x) => x.clientId !== clientId).concat([r.message as Row]).sort((a, b) => Number(a.seq) - Number(b.seq))
+      );
+    } catch (e) {
+      const code = (e as ApiError).code;
+      setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, pending: false, failed: true } : x)));
+      if (code === 'door_closed') setDoor('closed');
+      nav.say('图片发送失败：' + (code || '网络'));
+    } finally {
+      setSendingImg(false);
+    }
+  }
 
   async function send() {
     const v = text.trim();
@@ -219,9 +260,23 @@ export function Room({ me }: { me: { id: string; name: string } }) {
             >
               <View style={[st.bubble, mine ? st.bubbleMine : st.bubbleTheirs]}>
                 {item.kind === 'card' ? <Text style={st.cardTag}>卡片</Text> : null}
-                <Text style={[st.msgTx, mine && { color: C.white }]}>
-                  {item.recalledAt ? '已撤回' : item.kind === 'voice' ? '0:12' : item.body}
-                </Text>
+                {item.kind === 'image' && item.mediaId ? (
+                  <Image
+                    source={{
+                      uri: `${getBase()}/v1/media/${item.mediaId}`,
+                      headers: { authorization: `Bearer ${getToken()}` },
+                    }}
+                    style={st.img}
+                  />
+                ) : item.kind === 'image' ? (
+                  <View style={st.imgPlaceholder}>
+                    <Text style={st.meta}>{item.pending ? '发送中' : '图片'}</Text>
+                  </View>
+                ) : (
+                  <Text style={[st.msgTx, mine && { color: C.white }]}>
+                    {item.recalledAt ? '已撤回' : item.kind === 'voice' ? '0:12' : item.body}
+                  </Text>
+                )}
               </View>
               {item.pending ? <Text style={st.meta}>发送中</Text> : null}
               {item.failed ? <Text style={[st.meta, { color: C.rust }]}>发送失败 · 重发</Text> : null}
@@ -237,6 +292,9 @@ export function Room({ me }: { me: { id: string; name: string } }) {
             <Pressable onPress={() => { setHalfFrom('open'); setDoor('half'); }} hitSlop={16} style={st.handle} />
           </View>
           <View style={st.composerRow}>
+            <Pressable style={st.iconBtnSm} onPress={pickImage} disabled={sendingImg} accessibilityLabel="发图片">
+              <Ionicons name="image-outline" size={23} color={sendingImg ? C.line : C.ink3} />
+            </Pressable>
             <TextInput
               style={st.input}
               value={text}
@@ -301,7 +359,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       {door === 'half' ? (
         <View style={st.halfLayer}>
           <Pressable style={{ flex: 1 }} onPress={() => { setLine(''); setDoor(halfFrom); }} />
-          <View style={[st.halfSheet, { paddingBottom: 20 }]}>
+          <View style={[st.halfSheet, { paddingBottom: 38 }]}>
             <TextInput
               style={st.halfInput}
               value={line}
@@ -340,6 +398,11 @@ const st = StyleSheet.create({
   bubble: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: R.lg },
   bubbleMine: { backgroundColor: C.dark },
   bubbleTheirs: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
+  img: { width: 180, height: 180, borderRadius: 12, backgroundColor: C.soft },
+  imgPlaceholder: {
+    width: 180, height: 180, borderRadius: 12,
+    backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center',
+  },
   msgTx: { fontSize: 15, lineHeight: 22, color: C.ink },
   cardTag: { fontSize: 10, color: C.rust, marginBottom: 3, letterSpacing: 1 },
   meta: { marginTop: 3, fontSize: 10, color: C.ink3 },

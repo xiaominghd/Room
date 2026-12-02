@@ -12,6 +12,7 @@
     "@expo/metro-runtime": "~58.0.17",
     "@expo/vector-icons": "^15.1.1",
     "expo": "~58.0.24",
+    "expo-image-picker": "~58.0.10",
     "react": "19.3.0",
     "react-dom": "^19.3.0",
     "react-native": "0.88.1",

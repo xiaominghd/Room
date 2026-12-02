@@ -1,12 +1,17 @@
 // 只做一件事：把 server/api 的接口包成函数。
 // 不在这里放业务规则（规则在后端，前端只显示结果）。
 
+import Constants from 'expo-constants';
+import * as FS from 'expo-file-system/legacy';
+
 export type Msg = {
   id: string | number;
   seq: number;
   kind: 'text' | 'card' | 'image' | 'voice';
   body: string | null;
   senderId: string;
+  mediaId?: string | null;
+  voiceSec?: number | null;
   recalledAt?: string | null;
   createdAt?: string;
 };
@@ -14,7 +19,16 @@ export type Msg = {
 export type Room = { id: string; name: string; joinCode: string | null };
 export type Me = { id: string; name: string };
 
-let base = 'http://192.168.1.144:8080';
+// 手机调试：后端地址跟着 Expo 开发服务器的 host 走（同一台电脑、同一局域网，端口 8080）。
+// 想手动指定就用 EXPO_PUBLIC_API_BASE。
+const anyConst = Constants as any;
+const devHost =
+  Constants.expoConfig?.hostUri?.split(':')[0] ||
+  anyConst.manifest2?.extra?.expoGo?.debuggerHost?.split(':')[0] ||
+  anyConst.manifest?.debuggerHost?.split(':')[0];
+let base =
+  process.env.EXPO_PUBLIC_API_BASE ||
+  (devHost ? `http://${devHost}:8080` : 'http://127.0.0.1:8080');
 let token = '';
 
 export const getBase = () => base;
@@ -61,6 +75,8 @@ export const api = {
   state: () => call<{ today: string; room: Room | null; me: Me; doors: { by: string; line: string }[] }>('GET', '/v1/room/state'),
   feed: (after: number) => call<{ items: Msg[]; maxSeq: number; hasMore?: boolean; door?: string }>('GET', `/v1/feed?after=${after}`),
   send: (text: string, clientId: string) => call<{ message: Msg }>('POST', '/v1/messages', { text, clientId }),
+  sendImage: (mediaId: string, clientId: string) =>
+    call<{ message: Msg }>('POST', '/v1/messages', { kind: 'image', mediaId, clientId }),
   recall: (id: string | number) => call<{ ok: true }>('POST', `/v1/messages/${id}/recall`),
   closeDoor: (line: string) => call<{ door: { by: string; line: string } }>('POST', '/v1/door/close', { line }),
   knock: (card: string) => call<{ message: Msg; opened: boolean }>('POST', '/v1/door/knock', { card }),
@@ -72,6 +88,27 @@ export const api = {
   unkeep: (date: string) => call<{ ok: true }>('DELETE', `/v1/days/${date}/keep`),
   putMoment: (date: string, text: string) => call<{ ok: true }>('PUT', `/v1/days/${date}/moment`, { text }),
 };
+
+/**
+ * 传图片：二进制直传（expo-file-system 的 uploadAsync），不走 FormData。
+ * 服务端 /v1/media 收原始字节，content-type 决定格式。
+ */
+export async function uploadImage(uri: string, mimeType = 'image/jpeg'): Promise<{ id: string; kind: string; size?: number }> {
+  const res = await FS.uploadAsync(`${base}/v1/media?kind=image`, uri, {
+    httpMethod: 'POST',
+    uploadType: FS.FileSystemUploadType.BINARY_CONTENT,
+    headers: {
+      'content-type': mimeType,
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  let data: any = {};
+  try {
+    data = JSON.parse(res.body || '{}');
+  } catch {}
+  if (res.status >= 400) throw new ApiError(data?.error?.code || String(res.status), data?.error?.message);
+  return data.media;
+}
 
 /**
  * 实时推送。React Native 没有 EventSource，这里用 XMLHttpRequest 读流。
