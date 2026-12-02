@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as FS from 'expo-file-system/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import { C, R } from '../theme';
 import { TOP_INSET, useKeyboardPad } from '../ui';
@@ -21,6 +22,52 @@ import { api, ApiError, Msg, openStream, uploadImage, getBase, getToken } from '
 
 type Row = Msg & { pending?: boolean; failed?: boolean; clientId?: string };
 type DoorState = 'open' | 'half' | 'closed';
+
+/**
+ * 图片消息：先带 token 下载到本地缓存，再按本地文件渲染。
+ * 直接用 <Image source={{ uri, headers }}> 在部分安卓机上不带 Authorization，会静默 401。
+ */
+function MediaImage({ mediaId }: { mediaId: string }) {
+  const [uri, setUri] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const dest = `${FS.cacheDirectory}room-media-${mediaId}.jpg`;
+    (async () => {
+      try {
+        const info = await FS.getInfoAsync(dest);
+        if (!info.exists) {
+          await FS.downloadAsync(`${getBase()}/v1/media/${mediaId}`, dest, {
+            headers: getToken() ? { authorization: `Bearer ${getToken()}` } : {},
+          });
+        }
+        if (alive) setUri(dest);
+      } catch {
+        if (alive) setFailed(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [mediaId]);
+
+  if (failed) {
+    return (
+      <View style={[st.img, st.imgFallback]}>
+        <Text style={st.imgFallbackTx}>图片加载失败</Text>
+      </View>
+    );
+  }
+  if (!uri) {
+    return (
+      <View style={[st.img, st.imgFallback]}>
+        <Text style={st.imgFallbackTx}>图片加载中…</Text>
+      </View>
+    );
+  }
+  return <Image source={{ uri }} style={st.img} />;
+}
 
 export function Room({ me }: { me: { id: string; name: string } }) {
   const nav = useNav();
@@ -261,13 +308,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               <View style={[st.bubble, mine ? st.bubbleMine : st.bubbleTheirs]}>
                 {item.kind === 'card' ? <Text style={st.cardTag}>卡片</Text> : null}
                 {item.kind === 'image' && item.mediaId ? (
-                  <Image
-                    source={{
-                      uri: `${getBase()}/v1/media/${item.mediaId}`,
-                      headers: { authorization: `Bearer ${getToken()}` },
-                    }}
-                    style={st.img}
-                  />
+                  <MediaImage mediaId={item.mediaId} />
                 ) : item.kind === 'image' ? (
                   <View style={st.imgPlaceholder}>
                     <Text style={st.meta}>{item.pending ? '发送中' : '图片'}</Text>
@@ -403,6 +444,8 @@ const st = StyleSheet.create({
     width: 180, height: 180, borderRadius: 12,
     backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center',
   },
+  imgFallback: { alignItems: 'center', justifyContent: 'center' },
+  imgFallbackTx: { fontSize: 12, color: C.ink3 },
   msgTx: { fontSize: 15, lineHeight: 22, color: C.ink },
   cardTag: { fontSize: 10, color: C.rust, marginBottom: 3, letterSpacing: 1 },
   meta: { marginTop: 3, fontSize: 10, color: C.ink3 },
