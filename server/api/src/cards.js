@@ -88,6 +88,7 @@ export function revsFor(age, kept) {
 /**
  * 把一天缺的卡补齐（一人一篇）；已有的版本不覆盖，但「降级卡」可以升级成 ok。
  * write 由调度器注入（大模型写作器）；不传就用确定性摘要。
+ * ladder 模式下会把上一档正文传给 write，保证逐级压缩。
  */
 export async function syncDayCards(repo, { day, age, today, users, write = null }) {
   const messages = await repo.messagesOfDay(day.id);
@@ -97,15 +98,22 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
   const revs = revsFor(age, kept);
   const created = [];
   const upgraded = [];
+  const written = new Map(); // `${userId}:${rev}` → { text, status }
 
   for (const rev of revs) {
     for (const u of users) {
-      const current = existing.find((c) => c.forUser === u.id && c.rev === rev);
+      const key = `${u.id}:${rev}`;
+      const current = written.get(key) || existing.find((c) => c.forUser === u.id && c.rev === rev);
       // 已经有正常卡：跳过；降级卡：再给模型一次机会
       if (current && current.status !== 'degraded') continue;
 
+      const prevRev = rev >= 21 ? 14 : rev >= 14 ? 7 : rev >= 7 ? 1 : null;
+      const prev = prevRev
+        ? written.get(`${u.id}:${prevRev}`) || existing.find((c) => c.forUser === u.id && c.rev === prevRev)
+        : null;
+
       const result = write
-        ? await write({ day: day.day, rev, messages, user: u, age, dayId: day.id })
+        ? await write({ day: day.day, rev, messages, user: u, age, dayId: day.id, previousText: prev ? prev.text : null })
         : { text: buildCardText({ day: day.day, messages, rev }), status: 'ok' };
       if (!result || !result.text) continue;
       // 降级卡不拿降级文覆盖，省一次写
@@ -118,6 +126,7 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
         text: result.text,
         status: result.status === 'degraded' ? 'degraded' : 'ok',
       });
+      written.set(key, { text: result.text, status: result.status });
       const row = { userId: u.id, rev, source: result.source || 'deterministic' };
       if (current) upgraded.push(row);
       else created.push(row);

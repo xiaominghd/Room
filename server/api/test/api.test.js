@@ -10,7 +10,8 @@ import http from 'node:http';
 import { pickName, hasControlChars } from '../src/domain.js';
 import { createMemoryRepo } from '../src/store-memory.js';
 import { buildCardText, syncDayCards, revsFor } from '../src/cards.js';
-import { writeCard, cleanCardText, buildCardPrompt } from '../src/card-writer.js';
+import { writeCard, cleanCardText, buildCardPrompt, previousRev } from '../src/card-writer.js';
+import { selectForCard, similarity, contentUnits } from '../src/card-select.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -972,7 +973,7 @@ test('卡文清洗：去掉代码围栏、包裹引号、折行', () => {
   assert.equal(cleanCardText('   '), '');
 });
 
-test('prompt：带「我/TA」标注；超长会截断并注明', () => {
+test('prompt：带「我/TA」标注；预算不够就不放消息', () => {
   const messages = [
     { kind: 'text', senderId: 'u1', body: '我在江边' },
     { kind: 'text', senderId: 'u2', body: '买了橘子' },
@@ -987,7 +988,7 @@ test('prompt：带「我/TA」标注；超长会截断并注明', () => {
   process.env.LLM_MAX_INPUT_CHARS = '3';
   try {
     const cut = buildCardPrompt({ day: '2026-11-20', rev: 1, messages, user: { id: 'u1' } });
-    assert.match(cut.user, /只给了前面一部分/);
+    assert.match(cut.user, /没有文字消息/);
   } finally {
     if (old === undefined) delete process.env.LLM_MAX_INPUT_CHARS;
     else process.env.LLM_MAX_INPUT_CHARS = old;
@@ -1074,4 +1075,114 @@ test('syncDayCards：降级卡能被模型结果升级成 ok', async () => {
   assert.equal(rev1.status, 'ok');
   assert.equal(rev1.text, '模型写的卡');
   assert.ok(cards.some((c) => c.rev === 7), '同时补了 rev=7');
+});
+
+// ---------------------------------------------------------------------------
+// 选句 / 逐级压缩（算法层）
+// ---------------------------------------------------------------------------
+
+test('选句：去掉重复和废话，保留具体内容，按时间顺序', () => {
+  const messages = [
+    { seq: 1, senderId: 'u1', kind: 'text', body: '今天去了江边，风很大' },
+    { seq: 2, senderId: 'u2', kind: 'text', body: '今天去了江边，风很大' },
+    { seq: 3, senderId: 'u1', kind: 'text', body: '好' },
+    { seq: 4, senderId: 'u2', kind: 'text', body: '买了两斤橘子，晚上煮了面' },
+  ];
+  const picked = selectForCard(messages, 'u1', 200);
+  assert.equal(picked.length, 2, JSON.stringify(picked.map((m) => m.body)));
+  assert.equal(picked[0].senderId, 'u1', '重复句优先留自己的那句');
+  assert.equal(picked[1].body, '买了两斤橘子，晚上煮了面');
+  assert.ok(similarity('今天去了江边，风很大', '今天去了江边，风很大') > 0.9);
+  assert.ok(similarity('今天去了江边', '买了两斤橘子') < 0.1);
+});
+
+test('选句：纯语气词不占预算，双方等权', () => {
+  const messages = [
+    { seq: 1, senderId: 'u1', kind: 'text', body: '哈哈' },
+    { seq: 2, senderId: 'u2', kind: 'text', body: '晚安' },
+    { seq: 3, senderId: 'u1', kind: 'text', body: '今天去了江边' },
+  ];
+  const picked = selectForCard(messages, 'u1', 100);
+  assert.equal(picked.length, 1);
+  assert.equal(picked[0].body, '今天去了江边');
+});
+
+test('内容量 C：文字字数 + 8×图 + 12×语音，撤回不算', () => {
+  const c = contentUnits([
+    { kind: 'text', body: '今天去了江边' },
+    { kind: 'image' },
+    { kind: 'voice' },
+    { kind: 'text', body: '！' },
+    { kind: 'text', body: '撤回的', recalledAt: '2026-01-01' },
+  ]);
+  assert.equal(c, 6 + 8 + 12 + 1);
+});
+test('选句：受字符预算约束', () => {
+  const messages = [
+    { seq: 1, senderId: 'u1', kind: 'text', body: '第一句有十个字左右' },
+    { seq: 2, senderId: 'u1', kind: 'text', body: '第二句也有十个字左右' },
+  ];
+  const picked = selectForCard(messages, 'u1', 8);
+  assert.equal(picked.length, 0, '一句都放不下就不给');
+});
+
+test('逐级压缩：rev=7 的 prompt 只拿上一版，不再看原文', async () => {
+  const saved = { b: process.env.LLM_BASE_URL, k: process.env.LLM_API_KEY, m: process.env.LLM_MODEL };
+  process.env.LLM_BASE_URL = 'http://127.0.0.1:1/v1';
+  process.env.LLM_API_KEY = 'x';
+  process.env.LLM_MODEL = 'x';
+  let captured = null;
+  try {
+    const out = await writeCard({
+      day: '2026-11-20',
+      rev: 7,
+      messages: [{ kind: 'text', senderId: 'u1', body: '这一段原文不该出现在压缩 prompt 里' }],
+      user: { id: 'u1' },
+      previousText: '第一版的正文',
+      deps: { strategy: 'ladder', chat: async (p) => { captured = p; return '压过的一版'; } },
+    });
+    assert.equal(out.text, '压过的一版');
+    assert.equal(out.source, 'llm-ladder');
+    assert.match(captured.user, /上一版/);
+    assert.match(captured.user, /第一版的正文/);
+    assert.doesNotMatch(captured.user, /不该出现在压缩 prompt 里/);
+  } finally {
+    if (saved.b === undefined) delete process.env.LLM_BASE_URL; else process.env.LLM_BASE_URL = saved.b;
+    if (saved.k === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = saved.k;
+    if (saved.m === undefined) delete process.env.LLM_MODEL; else process.env.LLM_MODEL = saved.m;
+  }
+});
+
+test('逐级压缩：sync 会把上一档正文传给 rev=7', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '压缩房', joinCode: null });
+  const u = await repo.createUser({ phone: '13800000074', passwordHash: 'x' });
+  await repo.setUserRoom(u.id, room.id, 1, '甲');
+  const day = await repo.ensureDay(room.id, '2026-01-08');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 1, senderId: u.id, kind: 'text', body: '八天前的一句话', clientId: 'c-lad',
+  });
+
+  const calls = [];
+  const users = await repo.members(room.id);
+  await syncDayCards(repo, {
+    day: { ...day, day: '2026-01-08' },
+    age: 8,
+    today: '2026-01-16',
+    users,
+    write: async (a) => { calls.push(a); return { text: `rev${a.rev} 的正文`, status: 'ok', source: 'llm' }; },
+  });
+
+  const rev7 = calls.find((a) => a.rev === 7);
+  assert.equal(rev7.previousText, 'rev1 的正文');
+  assert.equal(previousRev(7), 1);
+  assert.equal(previousRev(14), 7);
+  assert.equal(previousRev(21), 14);
+});
+
+test('输出校验：超过硬上限按句子截断', () => {
+  const long = '第一句话。'.repeat(20) + '没有句号的长尾巴'.repeat(5);
+  const cut = cleanCardText(long, 21);
+  assert.ok(cut.length <= 40, `长度 ${cut.length}`);
+  assert.ok(cut.endsWith('。') || cut.endsWith('…'));
 });
