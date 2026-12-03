@@ -1042,14 +1042,15 @@ async function main() {
     }
   }
 
-  await sweepDeletions();
-  await sweepDays();
-  setInterval(async () => {
+  // 先开端口再扫描：接了模型后一轮扫描可能几分钟，不能挡着 API 启动
+  server.listen(PORT, () => console.log(`[api] http://127.0.0.1:${PORT}`));
+
+  const runSweeps = async () => {
     await sweepDeletions();
     await sweepDays();
-  }, 60 * 60 * 1000).unref();
-
-  server.listen(PORT, () => console.log(`[api] http://127.0.0.1:${PORT}`));
+  };
+  setTimeout(runSweeps, 500);
+  setInterval(runSweeps, 60 * 60 * 1000).unref();
 }
 
 main().catch((e) => {

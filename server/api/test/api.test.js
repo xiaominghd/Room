@@ -12,6 +12,7 @@ import { createMemoryRepo } from '../src/store-memory.js';
 import { buildCardText, syncDayCards, revsFor } from '../src/cards.js';
 import { writeCard, cleanCardText, buildCardPrompt, previousRev } from '../src/card-writer.js';
 import { selectForCard, similarity, contentUnits } from '../src/card-select.js';
+import { loadDayImageBlocks } from '../src/card-images.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -1180,6 +1181,82 @@ test('逐级压缩：sync 会把上一档正文传给 rev=7', async () => {
   assert.equal(previousRev(21), 14);
 });
 
+test('图片块：最多 6 张、最近优先、data URL、detail low', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '图房', joinCode: null });
+  const msgs = [];
+  for (let i = 1; i <= 8; i += 1) {
+    await repo.saveMedia({
+      id: 'm' + i, roomId: room.id, kind: 'image', contentType: 'image/png', ext: 'png',
+      bytes: Buffer.from([i, i, i]),
+    });
+    msgs.push({ kind: 'image', mediaId: 'm' + i, seq: i });
+  }
+  const blocks = await loadDayImageBlocks(repo, msgs, { max: 6 });
+  assert.equal(blocks.length, 6);
+  assert.equal(blocks[0].image_url.url.includes('data:image/png;base64,'), true);
+  assert.equal(blocks[0].image_url.detail, 'low');
+  // 最近 6 张：m3..m8
+  const decoded = blocks.map((b) => Buffer.from(b.image_url.url.split(',')[1], 'base64')[0]);
+  assert.deepEqual(decoded, [3, 4, 5, 6, 7, 8]);
+});
+
+test('只有图片的一天：prompt 带图片块和「写画面」规则', async () => {
+  const saved = { b: process.env.LLM_BASE_URL, k: process.env.LLM_API_KEY, m: process.env.LLM_MODEL };
+  process.env.LLM_BASE_URL = 'http://127.0.0.1:1/v1';
+  process.env.LLM_API_KEY = 'x';
+  process.env.LLM_MODEL = 'x';
+  try {
+    const images = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAA', detail: 'low' } }];
+    const p = buildCardPrompt({ day: '2026-11-20', rev: 1, messages: [], user: { id: 'u1' }, images });
+    assert.ok(Array.isArray(p.user), '有图时 content 是块数组');
+    assert.equal(p.user[0].type, 'text');
+    assert.match(p.user[0].text, /只有图片/);
+    assert.match(p.user[0].text, /不猜地点、关系、心情/);
+    assert.equal(p.user[1].type, 'image_url');
+
+    let captured = null;
+    const out = await writeCard({
+      day: '2026-11-20', rev: 1, messages: [], user: { id: 'u1' }, images,
+      deps: { chat: async (args) => { captured = args; return '画面里有蓝色的圆和红色的方块。'; } },
+    });
+    assert.equal(out.status, 'ok');
+    assert.equal(out.source, 'llm');
+    assert.ok(Array.isArray(captured.user));
+  } finally {
+    if (saved.b === undefined) delete process.env.LLM_BASE_URL; else process.env.LLM_BASE_URL = saved.b;
+    if (saved.k === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = saved.k;
+    if (saved.m === undefined) delete process.env.LLM_MODEL; else process.env.LLM_MODEL = saved.m;
+  }
+});
+
+test('sync：图片只传给 rev=1，后几档不带图', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '图卡房', joinCode: null });
+  const u = await repo.createUser({ phone: '13800000075', passwordHash: 'x' });
+  await repo.setUserRoom(u.id, room.id, 1, '甲');
+  const day = await repo.ensureDay(room.id, '2026-01-08');
+  await repo.saveMedia({
+    id: 'img-1', roomId: room.id, kind: 'image', contentType: 'image/png', ext: 'png', bytes: Buffer.from([1, 2, 3]),
+  });
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 1, senderId: u.id, kind: 'text', body: '看这张图', clientId: 'c-img',
+  });
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 2, senderId: u.id, kind: 'image', mediaId: 'img-1', clientId: 'c-img-2',
+  });
+
+  const calls = [];
+  const users = await repo.members(room.id);
+  await syncDayCards(repo, {
+    day: { ...day, day: '2026-01-08' }, age: 8, today: '2026-01-16', users,
+    write: async (a) => { calls.push(a); return { text: 'rev' + a.rev, status: 'ok', source: 'llm' }; },
+  });
+  const rev1 = calls.find((a) => a.rev === 1);
+  const rev7 = calls.find((a) => a.rev === 7);
+  assert.equal(rev1.images.length, 1);
+  assert.equal(rev7.images.length, 0);
+});
 test('输出校验：超过硬上限按句子截断', () => {
   const long = '第一句话。'.repeat(20) + '没有句号的长尾巴'.repeat(5);
   const cut = cleanCardText(long, 21);

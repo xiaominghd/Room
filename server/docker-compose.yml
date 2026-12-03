@@ -43,6 +43,10 @@ services:
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-20000}
       CARD_LLM_MAX_PER_RUN: ${CARD_LLM_MAX_PER_RUN:-30}
+      # 每日卡带图：每天最多几张、单张/总量上限（控制请求体和成本）
+      CARD_MAX_IMAGES: ${CARD_MAX_IMAGES:-6}
+      CARD_IMAGE_MAX_BYTES: ${CARD_IMAGE_MAX_BYTES:-8388608}
+      CARD_IMAGES_TOTAL_BYTES: ${CARD_IMAGES_TOTAL_BYTES:-25165824}
     volumes:
       - ./data/media:/app/data/media
     ports:

@@ -7,6 +7,8 @@
 // 现在没有 AI：用确定性摘要兜底（文字取原句、图片/语音给数量），
 // 以后接模型时只换 buildCardText 的实现，调度和存储不动。
 
+import { loadDayImageBlocks } from './card-images.js';
+
 const DAY_MS = 86400000;
 
 /** 2026-12-03 → 「12 月 3 日」 */
@@ -99,6 +101,11 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
   const created = [];
   const upgraded = [];
   const written = new Map(); // `${userId}:${rev}` → { text, status }
+  let imageBlocks = null;
+  const getImages = async () => {
+    if (!imageBlocks) imageBlocks = await loadDayImageBlocks(repo, messages);
+    return imageBlocks;
+  };
 
   for (const rev of revs) {
     for (const u of users) {
@@ -112,8 +119,13 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
         ? written.get(`${u.id}:${prevRev}`) || existing.find((c) => c.forUser === u.id && c.rev === prevRev)
         : null;
 
+      // 图片只进最详细的一版；后几档压上一版文字
+      const images = rev === 1 && write ? await getImages() : [];
       const result = write
-        ? await write({ day: day.day, rev, messages, user: u, age, dayId: day.id, previousText: prev ? prev.text : null })
+        ? await write({
+          day: day.day, rev, messages, user: u, age, dayId: day.id,
+          previousText: prev ? prev.text : null, images,
+        })
         : { text: buildCardText({ day: day.day, messages, rev }), status: 'ok' };
       if (!result || !result.text) continue;
       // 降级卡不拿降级文覆盖，省一次写

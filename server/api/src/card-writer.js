@@ -69,23 +69,28 @@ export function cleanCardText(raw, rev = 1) {
   return t.slice(0, 1200);
 }
 
-/** 从原文写：选句 + 标注「我/TA」 */
-export function buildCardPrompt({ day, rev, messages, user }) {
+/** 从原文写：选句 + 标注「我/TA」；有图就带图（最多 6 张，detail low） */
+export function buildCardPrompt({ day, rev, messages, user, images = [] }) {
   const max = llmConfig().maxInputChars;
   const picked = selectForCard(messages, user.id, max);
   const lines = picked.map((m) => `${m.senderId === user.id ? '我' : 'TA'}：${String(m.body).trim()}`);
   const body = lines.join('\n');
+  const hasImages = Array.isArray(images) && images.length > 0;
 
   const userPrompt = [
     `日期：${day}`,
     `版本：第 ${rev} 天`,
     `要求：${ruleFor(rev)}`,
+    hasImages ? '图片只写画面里能确认的东西：人物、物品、颜色、动作、场景；不猜地点、关系、心情，不读图里的文字。' : '',
     '如果这些消息里没有值得写的，就只写一行事实。',
     '消息：',
-    body || '（这一天没有文字消息）',
+    body || (hasImages ? '（这一天没有文字消息，只有图片）' : '（这一天没有文字消息）'),
   ].filter(Boolean).join('\n');
 
-  return { system: SYSTEM, user: userPrompt };
+  return {
+    system: SYSTEM,
+    user: hasImages ? [{ type: 'text', text: userPrompt }, ...images] : userPrompt,
+  };
 }
 
 /** 从上一版压：只给上一版，防止每档重新总结导致漂移 */
@@ -104,38 +109,41 @@ export function buildCompressPrompt({ day, rev, previousText }) {
 
 /**
  * 写一张卡。返回 { text, status: 'ok'|'degraded', source }。
+ * images：当天图片块（loadDayImageBlocks 的返回），只有 rev=1 直写时用。
  * previousText：ladder 模式下上一档的正文。
  * budget：{ left }，跨多次调用共享。
  */
-export async function writeCard({ day, rev, messages, user, previousText = null, budget = null, deps = {} }) {
+export async function writeCard({ day, rev, messages, user, previousText = null, images = [], budget = null, deps = {} }) {
   const deterministic = buildCardText({ day, messages, rev });
   const fact = buildCardText({ day, messages, rev: 21 });
   const hasText = (Array.isArray(messages) ? messages : []).some(
     (m) => m && !m.recalledAt && m.kind === 'text' && m.body && String(m.body).trim()
   );
+  const hasImages = Array.isArray(images) && images.length > 0;
+  const strategy = deps.strategy || process.env.CARD_STRATEGY || 'direct';
+  const useLadder = strategy === 'ladder' && rev > 1 && String(previousText || '').trim();
 
   if (!isLlmConfigured()) {
     return { text: deterministic, status: 'ok', source: 'deterministic' };
   }
-  if (!hasText) {
+  // 没有文字也没有图（且不是压上一版）：没有可总结的内容，不浪费一次调用
+  if (!hasText && !hasImages && !useLadder) {
     return { text: deterministic, status: 'ok', source: 'deterministic' };
   }
   if (budget && budget.left <= 0) {
     return { text: fact, status: 'degraded', source: 'budget' };
   }
 
-  const strategy = deps.strategy || process.env.CARD_STRATEGY || 'direct';
-  const useLadder = strategy === 'ladder' && rev > 1 && String(previousText || '').trim();
   if (budget) budget.left -= 1;
 
   try {
     const prompt = useLadder
       ? buildCompressPrompt({ day, rev, previousText })
-      : buildCardPrompt({ day, rev, messages, user });
+      : buildCardPrompt({ day, rev, messages, user, images });
     const raw = await (deps.chat || chat)({
       system: prompt.system,
       user: prompt.user,
-      maxTokens: rev >= 14 ? 120 : 400,
+      maxTokens: rev >= 14 ? 120 : hasImages ? 600 : 400,
     });
     const text = cleanCardText(raw, rev);
     if (!text) throw new LlmError('empty', '模型没有返回内容');
