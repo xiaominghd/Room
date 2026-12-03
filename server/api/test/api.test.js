@@ -6,9 +6,11 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 import { pickName, hasControlChars } from '../src/domain.js';
 import { createMemoryRepo } from '../src/store-memory.js';
 import { buildCardText, syncDayCards, revsFor } from '../src/cards.js';
+import { writeCard, cleanCardText, buildCardPrompt } from '../src/card-writer.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -958,4 +960,118 @@ test('syncDayCards：一人一篇、不覆盖已有版本、留过不压缩', as
   cards = await repo.cardsOf(day3.id);
   assert.deepEqual([...new Set(cards.map((c) => c.rev))], [1]);
   assert.equal(cards.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// 大模型写卡
+// ---------------------------------------------------------------------------
+
+test('卡文清洗：去掉代码围栏、包裹引号、折行', () => {
+  assert.equal(cleanCardText('```\n「今天风很大。」\n```'), '今天风很大。');
+  assert.equal(cleanCardText('第一句\n第二句'), '第一句 第二句');
+  assert.equal(cleanCardText('   '), '');
+});
+
+test('prompt：带「我/TA」标注；超长会截断并注明', () => {
+  const messages = [
+    { kind: 'text', senderId: 'u1', body: '我在江边' },
+    { kind: 'text', senderId: 'u2', body: '买了橘子' },
+    { kind: 'image', senderId: 'u2' },
+  ];
+  const p = buildCardPrompt({ day: '2026-11-20', rev: 7, messages, user: { id: 'u1' } });
+  assert.match(p.user, /我：我在江边/);
+  assert.match(p.user, /TA：买了橘子/);
+  assert.doesNotMatch(p.user, /橘子.*橘子/);
+
+  const old = process.env.LLM_MAX_INPUT_CHARS;
+  process.env.LLM_MAX_INPUT_CHARS = '3';
+  try {
+    const cut = buildCardPrompt({ day: '2026-11-20', rev: 1, messages, user: { id: 'u1' } });
+    assert.match(cut.user, /只给了前面一部分/);
+  } finally {
+    if (old === undefined) delete process.env.LLM_MAX_INPUT_CHARS;
+    else process.env.LLM_MAX_INPUT_CHARS = old;
+  }
+});
+
+test('大模型写卡：成功用模型、失败降级、预算用完不再调', async () => {
+  const messages = [
+    { kind: 'text', senderId: 'u1', body: '今天去了江边，风很大' },
+    { kind: 'text', senderId: 'u2', body: '买了两斤橘子' },
+  ];
+  const user = { id: 'u1' };
+  const saved = {
+    base: process.env.LLM_BASE_URL,
+    key: process.env.LLM_API_KEY,
+    model: process.env.LLM_MODEL,
+  };
+
+  const mock = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: '「江边风很大，我们买了橘子。」' } }] }));
+    });
+  });
+  await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+  const port = mock.address().port;
+  process.env.LLM_BASE_URL = `http://127.0.0.1:${port}/v1`;
+  process.env.LLM_API_KEY = 'test-key';
+  process.env.LLM_MODEL = 'test-model';
+
+  try {
+    const ok = await writeCard({ day: '2026-11-20', rev: 1, messages, user });
+    assert.equal(ok.status, 'ok');
+    assert.equal(ok.source, 'llm');
+    assert.equal(ok.text, '江边风很大，我们买了橘子。');
+
+    // 只有图片、没有文字：不调模型
+    const noText = await writeCard({ day: '2026-11-20', rev: 1, messages: [{ kind: 'image', senderId: 'u1' }], user });
+    assert.equal(noText.source, 'deterministic');
+  } finally {
+    await new Promise((r) => mock.close(r));
+  }
+
+  // 模型不可达：降级成一行事实
+  const bad = await writeCard({ day: '2026-11-20', rev: 1, messages, user });
+  assert.equal(bad.status, 'degraded');
+  assert.equal(bad.source, 'fallback');
+  assert.ok(bad.text.includes('11 月 20 日'));
+
+  // 预算用完：不调模型，直接降级
+  const budgeted = await writeCard({ day: '2026-11-20', rev: 1, messages, user, budget: { left: 0 } });
+  assert.equal(budgeted.source, 'budget');
+  assert.equal(budgeted.status, 'degraded');
+
+  // 还原环境
+  if (saved.base === undefined) delete process.env.LLM_BASE_URL; else process.env.LLM_BASE_URL = saved.base;
+  if (saved.key === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = saved.key;
+  if (saved.model === undefined) delete process.env.LLM_MODEL; else process.env.LLM_MODEL = saved.model;
+});
+
+test('syncDayCards：降级卡能被模型结果升级成 ok', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '升级房', joinCode: null });
+  const u = await repo.createUser({ phone: '13800000073', passwordHash: 'x' });
+  await repo.setUserRoom(u.id, room.id, 1, '甲');
+  const day = await repo.ensureDay(room.id, '2026-01-08');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 1, senderId: u.id, kind: 'text', body: '一句原话', clientId: 'c-up',
+  });
+  await repo.putCard({ dayId: day.id, forUser: u.id, rev: 1, text: '降级的一行', status: 'degraded' });
+
+  const users = await repo.members(room.id);
+  await syncDayCards(repo, {
+    day: { ...day, day: '2026-01-08' },
+    age: 8,
+    today: '2026-01-16',
+    users,
+    write: async () => ({ text: '模型写的卡', status: 'ok', source: 'llm' }),
+  });
+
+  const cards = await repo.cardsOf(day.id);
+  const rev1 = cards.find((c) => c.rev === 1);
+  assert.equal(rev1.status, 'ok');
+  assert.equal(rev1.text, '模型写的卡');
+  assert.ok(cards.some((c) => c.rev === 7), '同时补了 rev=7');
 });

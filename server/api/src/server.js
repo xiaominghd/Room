@@ -5,6 +5,7 @@ import http from 'node:http';
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createMemoryRepo } from './store-memory.js';
 import { syncDayCards, finalCardText } from './cards.js';
+import { writeCard } from './card-writer.js';
 import * as D from './domain.js';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -19,6 +20,8 @@ const DELETE_AFTER_SECONDS = Number.isFinite(deleteSeconds) && deleteSeconds > 0
 const ADMIN_TOKEN = process.env.ROOM_ADMIN_TOKEN || '';
 // 21 天清理默认 dry-run（只打日志）；确认后设 PURGE_ENABLED=1 才会真删
 const PURGE_ENABLED = process.env.PURGE_ENABLED === '1';
+// 一次扫描最多调多少次模型（防止首次启动把历史天数全打一遍）
+const CARD_LLM_MAX_PER_RUN = Number(process.env.CARD_LLM_MAX_PER_RUN || 30);
 const LOGIN_LIMIT = { attempts: 5, windowMs: 15 * 60 * 1000 };
 const JOIN_LIMIT = { attempts: 10, windowMs: 60 * 60 * 1000 };
 
@@ -994,6 +997,9 @@ async function main() {
       if (!due.length) return;
 
       const dry = [];
+      const budget = { left: CARD_LLM_MAX_PER_RUN };
+      let added = 0;
+      let upgraded = 0;
       for (const d of due) {
         const day = D.toYmd(d.day);
         const age = D.ageDays(day, today);
@@ -1013,8 +1019,19 @@ async function main() {
 
         const users = await repo.members(d.roomId);
         if (!users.length) continue;
-        await syncDayCards(repo, { day: { ...d, day }, age, today, users });
+        const res = await syncDayCards(repo, {
+          day: { ...d, day },
+          age,
+          today,
+          users,
+          write: (args) => writeCard({ ...args, budget }),
+        });
+        added += res.created.length;
+        upgraded += res.upgraded.length;
       }
+
+      if (added || upgraded) console.log(`[api] 每日卡：新增 ${added}，升级 ${upgraded}`);
+      if (budget.left <= 0) console.log('[api] 模型调用次数已用完，剩下的卡下一轮再补');
 
       if (dry.length) {
         const sample = dry.slice(0, 5).join(', ');

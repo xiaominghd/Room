@@ -39,7 +39,7 @@
 | [docs/DEV-PLAN.md](docs/DEV-PLAN.md) | **开发计划**：对照 PRD 的 79 条差异与六个阶段 |
 | [docs/STATE.md](docs/STATE.md) | 进度与待办 |
 | [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) | 后端环境搭建（Docker + Postgres，可交给别人执行） |
-| [server/api/README.md](server/api/README.md) | API：26 个接口、零依赖启动、48 项测试 |
+| [server/api/README.md](server/api/README.md) | API：26 个接口、零依赖启动、52 项测试 |
 | [docs/VERIFY.md](docs/VERIFY.md) | **怎么检验后端对不对**：一条命令跑 21 天故事 + 五个办法 |
 | [docs/AGREEMENTS.md](docs/AGREEMENTS.md) | 工作约定 |
 
@@ -54,4 +54,4 @@ python _design/check_dom.py  # 结构：页面/弹层必须都在 #screen 里
 
 - 产品规则：`docs/PRD-v4.md` v4.7 已定，§13 还剩两条未定
 - 界面：网页原型可用；真机 App 按 v4 搭完形态，功能只接通一部分（见 `docs/NOW.md`）
-- 后端：`server/` 跑通（26 个路由、48 项测试；账号与会话、图片/语音、21 天清理与日期行都齐了）
+- 后端：`server/` 跑通（26 个路由、52 项测试；账号与会话、图片/语音、21 天清理与日期行都齐了）

@@ -37,6 +37,12 @@ services:
       ACCOUNT_DELETE_SECONDS: ${ACCOUNT_DELETE_SECONDS:-604800}
       # 图片 / 语音落本地盘（media 表只存文件名）
       MEDIA_DIR: /app/data/media
+      # 每日卡的大模型（OpenAI 兼容）；不填 key 就退回确定性摘要
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-20000}
+      CARD_LLM_MAX_PER_RUN: ${CARD_LLM_MAX_PER_RUN:-30}
     volumes:
       - ./data/media:/app/data/media
     ports:
