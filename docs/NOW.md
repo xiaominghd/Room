@@ -44,11 +44,12 @@
 | API | 26 个路由，零依赖启动（无库时走内存模式） |
 | 实时推送 | SSE，实测 350ms 内到达 |
 | 容器 | `docker-compose.yml`：`room-db` + `room-api`，实测端到端通过 |
-| 单测 | `server/api/test/api.test.js` 44 项 |
+| 单测 | `server/api/test/api.test.js` 48 项 |
 | 功能 / 对抗测试 | 42 条黑盒用例 + 21 个对抗探针；14 个问题已全部修复，对抗探针 0 BUG（见 `server/api/test/*.report.md`） |
 | 账号与会话 | 改密 / 换手机号 / 注销（7 天冷却，登录即撤销，到期自动执行）/ 单设备顶号 / 登录限流 / 临时密码强制改密（2026-11-25 补） |
 | 图片 / 语音 | 上传（图片 ≤10MB、语音 ≤5MB / 1–60 秒）→ 发消息 → 取址；按「可见消息」鉴权；媒体落本地盘（2026-11-30 补） |
-| 定时任务 | 注销扫描 + 21 天清理；清理默认 dry-run，设 `PURGE_ENABLED=1` 才真删（2026-11-30 补） |
+| 定时任务 | 注销扫描 + 每日卡（1/7/14/21）+ 21 天清理；清理默认 dry-run，设 `PURGE_ENABLED=1` 才真删 |
+| 每日卡 | 每天一人一篇，确定性命中 1/7/14/21 四档；留过停在 rev=1；没有消息也有「没有留下话」一行（2026-12-03 补） |
 | 业务规则验收 | `server/scripts/verify-story.ps1` 22 项 |
 | 真库验收 | `check-all.ps1` 四套全过；`server/api/test/pg.check.mjs` 13 项全过（2026-12-01 实测，Postgres 16） |
 | 时间线 | 留过/到期的天写 `anchor_seq`：房间只留一行日期；`/v1/room/timeline` 给日期行，`/v1/days/:date/originals` 给留过那天的原文（2026-12-01 补） |
@@ -103,7 +104,7 @@ node partner.mjs close "今晚到这儿"
 
 ```
 node _design/smoke.js                        界面 116 项
-node server/api/test/api.test.js             接口 44 项
+node server/api/test/api.test.js             接口 48 项
 powershell -File server/scripts/verify-story.ps1   业务规则 22 项
 docker exec room-db psql -f /tmp/verify.sql  数据库约束 11 条 + 2 条行为
 node server/api/test/pg.check.mjs             真库定向 13 项（需 docker compose）

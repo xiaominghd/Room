@@ -281,6 +281,13 @@ export function createMemoryRepo() {
         .sort((a, b) => a.day.localeCompare(b.day))
         .map((d) => ({ id: d.id, roomId: d.roomId, day: d.day }));
     },
+    /** 所有 <= cutoff 的天（每日卡要覆盖 1..20 天，不只是到期） */
+    async daysBefore(cutoff) {
+      return db.days
+        .filter((d) => d.day <= cutoff)
+        .sort((a, b) => a.day.localeCompare(b.day))
+        .map((d) => ({ id: d.id, roomId: d.roomId, day: d.day }));
+    },
     /** 把一天收走：在房间时间线上留下一个位置（anchor_seq） */
     async closeDay(dayId, anchorSeq) {
       const d = db.days.find((x) => x.id === dayId);

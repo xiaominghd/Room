@@ -8,6 +8,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { pickName, hasControlChars } from '../src/domain.js';
 import { createMemoryRepo } from '../src/store-memory.js';
+import { buildCardText, syncDayCards, revsFor } from '../src/cards.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -877,4 +878,84 @@ test('撤回的消息不再出现在房间里', async () => {
   assert.equal((await repo.listMessages(room.id, 0, 10)).length, 1);
   await repo.recallMessage(m.id, u.id);
   assert.equal((await repo.listMessages(room.id, 0, 10)).length, 0, '撤回后不该再出现在 feed');
+});
+
+// ---------------------------------------------------------------------------
+// 每日卡 / 压缩
+// ---------------------------------------------------------------------------
+
+test('每日卡：rev 越大越短，且至少留一行事实', () => {
+  const messages = [
+    { kind: 'text', body: '今天去了江边，风很大' },
+    { kind: 'text', body: '回来路上买了橘子' },
+    { kind: 'image' },
+    { kind: 'voice' },
+  ];
+  const r1 = buildCardText({ day: '2026-11-20', messages, rev: 1 });
+  const r7 = buildCardText({ day: '2026-11-20', messages, rev: 7 });
+  const r14 = buildCardText({ day: '2026-11-20', messages, rev: 14 });
+  const r21 = buildCardText({ day: '2026-11-20', messages, rev: 21 });
+
+  assert.ok(r1.includes('江边') && r1.includes('1 张图'), r1);
+  assert.ok(r7.length < r1.length, `${r7} 应该比 ${r1} 短`);
+  assert.ok(r14.length <= r7.length + 2, `${r14} 应该不比 ${r7} 长`);
+  assert.ok(r21.includes('11 月 20 日') && r21.includes('4 条'), r21);
+  for (const t of [r1, r7, r14, r21]) {
+    assert.ok(t.length > 0 && t.length <= 1200, `${t} 长度 ${t.length}`);
+  }
+});
+
+test('每日卡：没有消息也给一张（一行事实）', () => {
+  const t = buildCardText({ day: '2026-11-21', messages: [], rev: 21 });
+  assert.match(t, /没有留下话/);
+});
+
+test('每日卡的档位：留过只补 rev=1；第 8 天补 1/7；第 15 天补 1/7/14', () => {
+  assert.deepEqual(revsFor(8, false), [1, 7]);
+  assert.deepEqual(revsFor(15, false), [1, 7, 14]);
+  assert.deepEqual(revsFor(15, true), [1]);
+});
+
+test('syncDayCards：一人一篇、不覆盖已有版本、留过不压缩', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '卡房', joinCode: null });
+  const a = await repo.createUser({ phone: '13800000071', passwordHash: 'x' });
+  const b = await repo.createUser({ phone: '13800000072', passwordHash: 'x' });
+  await repo.setUserRoom(a.id, room.id, 1, '甲');
+  await repo.setUserRoom(b.id, room.id, 2, '乙');
+  const users = await repo.members(room.id);
+
+  // 8 天前：rev 1 + 7，每人一篇
+  const day8 = await repo.ensureDay(room.id, '2026-01-08');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day8.id, seq: 1, senderId: a.id, kind: 'text', body: '八天前的一句话', clientId: 'c-8',
+  });
+  await syncDayCards(repo, { day: { ...day8, day: '2026-01-08' }, age: 8, today: '2026-01-16', users });
+  let cards = await repo.cardsOf(day8.id);
+  assert.equal(cards.length, 4, '2 人 × 2 版');
+  assert.deepEqual([...new Set(cards.map((c) => c.rev))].sort((x, y) => x - y), [1, 7]);
+
+  // 重复跑不会重复插
+  await syncDayCards(repo, { day: { ...day8, day: '2026-01-08' }, age: 8, today: '2026-01-16', users });
+  assert.equal((await repo.cardsOf(day8.id)).length, 4);
+
+  // 15 天前：1 + 7 + 14
+  const day15 = await repo.ensureDay(room.id, '2026-01-01');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day15.id, seq: 2, senderId: a.id, kind: 'text', body: '十五天前', clientId: 'c-15',
+  });
+  await syncDayCards(repo, { day: { ...day15, day: '2026-01-01' }, age: 15, today: '2026-01-16', users });
+  cards = await repo.cardsOf(day15.id);
+  assert.deepEqual([...new Set(cards.map((c) => c.rev))].sort((x, y) => x - y), [1, 7, 14]);
+
+  // 留过：只 rev=1
+  const day3 = await repo.ensureDay(room.id, '2026-01-13');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day3.id, seq: 3, senderId: a.id, kind: 'text', body: '留过的一天', clientId: 'c-3',
+  });
+  await repo.keep(day3.id, a.id);
+  await syncDayCards(repo, { day: { ...day3, day: '2026-01-13' }, age: 3, today: '2026-01-16', users });
+  cards = await repo.cardsOf(day3.id);
+  assert.deepEqual([...new Set(cards.map((c) => c.rev))], [1]);
+  assert.equal(cards.length, 2);
 });

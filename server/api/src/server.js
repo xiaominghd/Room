@@ -4,6 +4,7 @@
 import http from 'node:http';
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createMemoryRepo } from './store-memory.js';
+import { syncDayCards, finalCardText } from './cards.js';
 import * as D from './domain.js';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -296,14 +297,27 @@ async function main() {
       limit.reset();
     }
 
-    const user = await repo.createUser({ phone: b.phone, passwordHash: hash(b.password) });
+    let user;
+    try {
+      user = await repo.createUser({ phone: b.phone, passwordHash: hash(b.password) });
+    } catch (e) {
+      // 并发注册：两个请求都过了「号没被占」的检查，第二个撞唯一索引
+      if (e && e.code === '23505') return fail(res, 409, 'phone_taken', '这个手机号注册过');
+      throw e;
+    }
 
     // 带房间码来的（从邀请链接）→ 不建房，直接进那间房；
     // 自己下载注册的 → 自动建一间房，本人坐 1 号位。
     let me;
     if (room) {
       const slot = members.some((m) => m.slot === 1) ? 2 : 1;
-      me = await joinWithName(user, room.id, slot, members);
+      try {
+        me = await joinWithName(user, room.id, slot, members);
+      } catch (e) {
+        // 并发进房：位置被抢了，唯一索引会拦；对外还是「满员」
+        if (e && e.code === '23505') return fail(res, 409, 'room_full', '这个房间已经满了');
+        throw e;
+      }
       if (members.length === 1) {
         await repo.setJoinCode(room.id, null); // 满员：码立刻作废
         room = { ...room, joinCode: null };    // 返回值也别把作废的码递回去
@@ -409,7 +423,12 @@ async function main() {
     if (!auth || !verify(password, auth.passwordHash)) {
       return fail(res, 401, 'bad_credential', '密码不对');
     }
-    await repo.setPhone(user.id, phone);
+    try {
+      await repo.setPhone(user.id, phone);
+    } catch (e) {
+      if (e && e.code === '23505') return fail(res, 409, 'phone_taken', '这个号已经被用了');
+      throw e;
+    }
     await repo.revokeUserSessions(user.id, user.token);
     return json(res, 200, { ok: true, phone: D.maskPhone(phone) });
   }));
@@ -514,7 +533,13 @@ async function main() {
     limit.reset();
     const slot = members.some((m) => m.slot === 1) ? 2 : 1;
     const wanted = D.validRoomName(b.name) && D.visibleText(b.name) && !D.hasControlChars(b.name) ? b.name.trim() : '';
-    const u = await joinWithName(user, room.id, slot, members, wanted);
+    let u;
+    try {
+      u = await joinWithName(user, room.id, slot, members, wanted);
+    } catch (e) {
+      if (e && e.code === '23505') return fail(res, 409, 'room_full', '这个房间已经满了');
+      throw e;
+    }
     if (members.length === 1) await repo.setJoinCode(room.id, null); // 满员：码立刻作废
     return json(res, 200, { room: { id: room.id, name: room.name }, me: { id: u.id, name: u.username, slot: u.slot } });
   }));
@@ -958,23 +983,42 @@ async function main() {
     }
   }
 
-  // 21 天：到期的天按 purge_day 的语义处理（有人留不动；没人留定型 + 删原文）。
-  // 默认 dry-run，只看不删；真要执行得设 PURGE_ENABLED=1。
+  // 每日卡 + 21 天清理：
+  //   每天扫一次，把 age>=1 的天补上 rev=1 / 7 / 14 的卡；到 21 天（没人留）就压成 rev=21 并删原文。
+  //   清理默认 dry-run，只看不删；真要执行得设 PURGE_ENABLED=1。补卡不删数据，dry-run 下照常补。
   async function sweepDays() {
     try {
-      const cutoff = D.dateMinusDays(D.todayIn(TZ), 21);
-      const due = await repo.daysDueForPurge(cutoff);
+      const today = D.todayIn(TZ);
+      const yesterday = D.dateMinusDays(today, 1);
+      const due = await repo.daysBefore(yesterday);
       if (!due.length) return;
-      // PG 的 date 会回来成 Date（本地零点），日志里统一成 YYYY-MM-DD
-      const dayStr = (v) => D.toYmd(v);
-      if (!PURGE_ENABLED) {
-        const sample = due.slice(0, 5).map((d) => dayStr(d.day)).join(', ');
-        console.log(`[api] (dry-run) ${due.length} 天到期待清理：${sample}${due.length > 5 ? ' …' : ''}`);
-        return;
-      }
+
+      const dry = [];
       for (const d of due) {
-        const r = await repo.purgeDay(d.id, null);
-        if (r && r.purged) console.log(`[api] 已清理 ${dayStr(d.day)}`);
+        const day = D.toYmd(d.day);
+        const age = D.ageDays(day, today);
+        const keeps = await repo.keepsOf(d.id);
+        const kept = keeps.length > 0;
+
+        if (age >= 21 && !kept) {
+          if (!PURGE_ENABLED) {
+            dry.push(day);
+            continue;
+          }
+          const messages = await repo.messagesOfDay(d.id);
+          const r = await repo.purgeDay(d.id, finalCardText(day, messages));
+          if (r && r.purged) console.log(`[api] 已清理 ${day}`);
+          continue;
+        }
+
+        const users = await repo.members(d.roomId);
+        if (!users.length) continue;
+        await syncDayCards(repo, { day: { ...d, day }, age, today, users });
+      }
+
+      if (dry.length) {
+        const sample = dry.slice(0, 5).join(', ');
+        console.log(`[api] (dry-run) ${dry.length} 天到期待清理：${sample}${dry.length > 5 ? ' …' : ''}`);
       }
     } catch (e) {
       console.error('[api] 清理扫描', e.message);
