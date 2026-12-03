@@ -16,6 +16,8 @@ export function llmConfig() {
     model: String(process.env.LLM_MODEL || '').trim(),
     timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 20000),
     maxInputChars: Number(process.env.LLM_MAX_INPUT_CHARS || 3000),
+    // deepseek-flash 默认开思考模式，会把正文挤掉；写卡默认关掉
+    thinking: String(process.env.LLM_THINKING || 'disabled'),
   };
 }
 
@@ -24,7 +26,10 @@ export function isLlmConfigured() {
   return !!(c.base && c.key && c.model);
 }
 
-/** 调一次模型；失败抛 LlmError。fetchImpl 可注入，方便测试。 */
+/**
+ * 调一次模型；失败抛 LlmError。fetchImpl 可注入，方便测试。
+ * user 可以是字符串，也可以是 OpenAI 内容块数组（文字 + image_url）。
+ */
 export async function chat({ system, user, maxTokens = 400, temperature = 0.4, fetchImpl = fetch, timeoutMs }) {
   const c = llmConfig();
   if (!c.base || !c.key || !c.model) throw new LlmError('not_configured', '没有配置大模型');
@@ -35,9 +40,11 @@ export async function chat({ system, user, maxTokens = 400, temperature = 0.4, f
       { role: 'system', content: system },
       { role: 'user', content: user },
     ],
-    temperature,
     max_tokens: maxTokens,
+    thinking: { type: c.thinking === 'enabled' ? 'enabled' : 'disabled' },
   };
+  // 思考模式不支持 temperature，只有关掉时才带
+  if (c.thinking !== 'enabled') body.temperature = temperature;
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs || c.timeoutMs);
