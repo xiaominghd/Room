@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light" />
+<meta name="description" content="房间 · 两个人的 IM。登录或注册，进到只属于你们两个人的房间。" />
+<title>房间 · 登录</title>
+<link rel="stylesheet" href="../styles.css" />
+<link rel="stylesheet" href="auth.css" />
+</head>
+<body class="auth-page">
+
+<main class="auth-shell">
+  <section class="auth-card" aria-labelledby="authTitle">
+
+    <div class="auth-top">
+      <span class="auth-logo" aria-hidden="true">
+        <svg viewBox="0 0 20 20" focusable="false">
+          <path d="M4.5 17V5.6c0-1.2.9-2.1 2.1-2.1h6.8c1.2 0 2.1.9 2.1 2.1V17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          <circle cx="12.6" cy="10" r="1" fill="currentColor" />
+          <path d="M3 17h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+      </span>
+      <span class="auth-tag">只属于两个人</span>
+    </div>
+
+    <header class="auth-intro">
+      <h1 class="auth-title" id="authTitle">房间</h1>
+      <p class="auth-desc">两个人，一间房。关上门，也留得住话。</p>
+    </header>
+
+    <div class="auth-tabs" id="authTabs" role="tablist" aria-label="登录或注册" data-active="login">
+      <button class="auth-tab" id="tab-login" type="button" role="tab"
+              aria-selected="true" aria-controls="panel-login" tabindex="0">登录</button>
+      <button class="auth-tab" id="tab-register" type="button" role="tab"
+              aria-selected="false" aria-controls="panel-register" tabindex="-1">注册</button>
+    </div>
+
+    <div class="auth-panels">
+
+      <form class="auth-form" id="loginForm" role="tabpanel" aria-labelledby="tab-login" method="post" novalidate>
+        <div class="auth-fields">
+          <div class="auth-field">
+            <label class="auth-label" for="loginPhone">手机号</label>
+            <input class="field auth-input" id="loginPhone" name="phone" type="tel"
+                   inputmode="numeric" maxlength="11" autocomplete="tel"
+                   placeholder="11 位手机号" />
+          </div>
+          <div class="auth-field">
+            <label class="auth-label" for="loginPassword">密码</label>
+            <div class="auth-control">
+              <input class="field auth-input" id="loginPassword" name="password" type="password"
+                     autocomplete="current-password" placeholder="密码" />
+              <button class="auth-eye" type="button" data-eye="loginPassword"
+                      aria-controls="loginPassword" aria-pressed="false">显示</button>
+            </div>
+          </div>
+        </div>
+
+        <button class="btn primary auth-submit" id="loginSubmit" type="submit">
+          <span class="auth-submit-label">进入房间</span>
+          <svg class="auth-arrow" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <path d="M4 10h11M11 5.8 15.2 10 11 14.2" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </form>
+
+      <form class="auth-form" id="registerForm" role="tabpanel" aria-labelledby="tab-register" method="post" novalidate hidden>
+        <div class="auth-fields">
+          <div class="auth-field">
+            <label class="auth-label" for="registerPhone">手机号</label>
+            <input class="field auth-input" id="registerPhone" name="phone" type="tel"
+                   inputmode="numeric" maxlength="11" autocomplete="tel"
+                   placeholder="11 位手机号" />
+          </div>
+          <div class="auth-field">
+            <label class="auth-label" for="registerPassword">密码</label>
+            <div class="auth-control">
+              <input class="field auth-input" id="registerPassword" name="password" type="password"
+                     autocomplete="new-password" placeholder="至少 8 位" />
+              <button class="auth-eye" type="button" data-eye="registerPassword"
+                      aria-controls="registerPassword" aria-pressed="false">显示</button>
+            </div>
+          </div>
+          <div class="auth-field">
+            <label class="auth-label" for="registerCode">房间码 <span class="auth-opt">选填</span></label>
+            <input class="field auth-input auth-code" id="registerCode" name="code" type="text"
+                   maxlength="6" autocomplete="off" autocapitalize="characters"
+                   spellcheck="false" placeholder="有就填，没有就留空"
+                   aria-describedby="registerCodeHint" />
+            <p class="auth-hint" id="registerCodeHint">留空会自动建一间新房；填上对方的 6 位房间码，就进同一间。</p>
+          </div>
+        </div>
+
+        <button class="btn primary auth-submit" id="registerSubmit" type="submit">
+          <span class="auth-submit-label">注册并进入</span>
+          <svg class="auth-arrow" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <path d="M4 10h11M11 5.8 15.2 10 11 14.2" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </form>
+
+    </div>
+
+    <div class="auth-error" id="authError" role="alert" hidden>
+      <span class="auth-error-mark" aria-hidden="true">!</span>
+      <span id="authErrorText"></span>
+    </div>
+
+    <details class="auth-server" id="serverDetails">
+      <summary class="auth-server-summary">
+        <span class="auth-server-label"><i class="auth-server-dot" aria-hidden="true"></i>服务器</span>
+        <span class="auth-server-now" id="serverNow">同主机 :8080</span>
+        <svg class="auth-server-chev" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </summary>
+      <div class="auth-server-body">
+        <label class="auth-label" for="serverBase">后端地址</label>
+        <div class="auth-server-row">
+          <input class="field auth-input auth-server-input" id="serverBase" type="url"
+                 inputmode="url" autocomplete="url" spellcheck="false"
+                 placeholder="留空 = 当前网页同主机 :8080"
+                 aria-describedby="serverHint" />
+          <button class="btn ghost auth-server-save" id="serverSave" type="button">保存</button>
+        </div>
+        <p class="auth-server-hint" id="serverHint" aria-live="polite"></p>
+      </div>
+    </details>
+
+    <p class="auth-foot">关上门，就真的收不到。</p>
+  </section>
+</main>
+
+<noscript>
+  <p class="auth-noscript">登录需要开启 JavaScript。</p>
+</noscript>
+
+<script type="module" src="./login.js"></script>
+</body>
+</html>

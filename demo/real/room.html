@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>房间</title>
+<link rel="stylesheet" href="../styles.css" />
+<link rel="stylesheet" href="room.css?v=2" />
+</head>
+<body>
+  <div class="room-app" id="app">
+
+    <header class="room-top">
+      <div class="room-id">
+        <h1 class="room-name" id="roomName">房间</h1>
+        <div class="room-code" id="roomCode">房间码 · —</div>
+      </div>
+      <button class="logout-btn" id="logoutBtn" type="button">退出</button>
+    </header>
+
+    <section class="door-strip" aria-label="门的状态">
+      <div class="door-states">
+        <span class="door-chip" id="myDoorChip">我 · 门开着</span>
+        <span class="door-chip" id="theirDoorChip">对方 · 门开着</span>
+      </div>
+      <button class="close-door-btn" id="closeDoorBtn" type="button">关门</button>
+    </section>
+
+    <div class="net-banner" id="netBanner" hidden>连接中断，正在重连…</div>
+
+    <main class="room-main" id="roomMain">
+      <div class="feed" id="feed" aria-live="polite">
+        <div class="feed-empty" id="feedEmpty">正在进入房间…</div>
+      </div>
+
+      <div class="closed-veil" id="closedVeil">
+        <div class="closed-handle"></div>
+        <p class="closed-quote" id="closedLine">门关着</p>
+        <p class="closed-sub">门关着，收不到新消息</p>
+        <p class="closed-sub">想开门，先递一张卡</p>
+      </div>
+    </main>
+
+    <div class="composer composer-main" id="composerMain">
+      <button class="icon-btn image-btn" id="imageBtn" type="button" aria-label="发图片" title="发图片">
+        <svg class="ic" viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="2.8" y="4.2" width="14.4" height="11.6" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="7" cy="8" r="1.2" fill="currentColor"/>
+          <path d="M4 13.8 8 10.4l2.8 2.2 2.2-1.8 2.4 3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <input class="chat-input" id="textInput" type="text" maxlength="2000" placeholder="说点什么" autocomplete="off" />
+      <button class="send-btn" id="sendBtn" type="button" aria-label="发送">
+        <svg class="ic" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 16.4V4.4M5.2 9 10 4.2 14.8 9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="composer closed-composer" id="closedComposer" hidden>
+      <button class="closed-line" id="knockOpenBtn" type="button">说一句，门就开</button>
+    </div>
+
+    <div class="composer card-composer" id="cardComposer" hidden>
+      <div class="card-row">
+        <input class="card-input" id="cardInput" type="text" maxlength="80" placeholder="写一张卡，递到门口" autocomplete="off" />
+        <button class="card-send" id="cardSendBtn" type="button">递出去</button>
+      </div>
+      <div class="card-foot">
+        <button class="link" id="cardCancelBtn" type="button">算了</button>
+        <span class="count" id="cardCount">0 / 80</span>
+      </div>
+    </div>
+
+    <input type="file" id="imageFile" accept="image/*" hidden />
+
+    <div class="sheet-layer" id="closeSheet" hidden>
+      <div class="sheet-scrim" data-close-sheet></div>
+      <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="closeSheetTitle">
+        <div class="sheet-handle"></div>
+        <h2 class="sheet-title" id="closeSheetTitle">关之前，说一句</h2>
+        <input class="sheet-line" id="closeLineInput" type="text" maxlength="24" placeholder="今晚到这儿" autocomplete="off" />
+        <div class="sheet-foot">
+          <span class="count" id="closeLineCount">0 / 24</span>
+          <div class="sheet-actions">
+            <button class="btn ghost" id="closeCancelBtn" type="button">算了</button>
+            <button class="btn dark" id="closeConfirmBtn" type="button">关</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <script type="module" src="./room.js"></script>
+</body>
+</html>

@@ -1,0 +1,855 @@
+/* 房间 · 真实房间页
+   暖白底、墨色字，手机宽度居中。布局归这里，颜色和 .btn / .field 复用 ../styles.css。 */
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  background: var(--canvas);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ---------- 页面骨架 ---------- */
+
+.room-app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 520px;
+  min-height: 100vh;
+  min-height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.room-top {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 18px 8px;
+}
+
+.room-id {
+  min-width: 0;
+}
+
+.room-name {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: .2px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-code {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--ink3);
+  font-size: 11px;
+  letter-spacing: .06em;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logout-btn {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.logout-btn:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+.logout-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+/* ---------- 门态 ---------- */
+
+.door-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 18px 12px;
+  border-bottom: 1px solid var(--line2);
+}
+
+.door-states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.door-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--soft2);
+  color: var(--ink2);
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.door-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--ink3);
+}
+
+.door-chip.closed {
+  border-color: rgba(176, 82, 47, .18);
+  background: var(--rust-soft);
+  color: var(--rust);
+}
+
+.door-chip.closed::before {
+  background: var(--rust);
+}
+
+.door-chip.empty {
+  color: var(--ink3);
+}
+
+.close-door-btn {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink2);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.close-door-btn:hover {
+  border-color: var(--ink3);
+  color: var(--ink);
+}
+
+/* ---------- 断线提示 ---------- */
+
+.net-banner {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  border-bottom: 1px solid rgba(176, 82, 47, .16);
+  background: var(--rust-soft);
+  color: var(--rust);
+  font-size: 11.5px;
+  text-align: center;
+  letter-spacing: .02em;
+}
+
+/* ---------- 消息区 ---------- */
+
+.room-main {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.feed {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 20px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.feed::-webkit-scrollbar {
+  width: 4px;
+}
+
+.feed::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.feed-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 180px;
+  padding: 32px 24px;
+  color: var(--ink2);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.empty-sub {
+  color: var(--ink3);
+  font-size: 11.5px;
+}
+
+.retry-btn {
+  margin-top: 10px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* ---------- 一条消息 ---------- */
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 82%;
+  min-width: 0;
+}
+
+.msg.left {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.msg.right {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.bubble {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px 18px 18px 6px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg.right .bubble {
+  border-color: var(--ink);
+  border-radius: 18px 18px 6px 18px;
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.bubble.recalled {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink3);
+  font-size: 13px;
+}
+
+.msg.right .bubble.recalled {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink3);
+}
+
+.meta {
+  margin-top: 4px;
+  padding: 0 4px;
+  color: var(--ink3);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.msg.right .meta {
+  text-align: right;
+}
+
+.fail {
+  margin-top: 3px;
+  padding: 0 4px;
+  color: var(--rust);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.msg.right .fail {
+  text-align: right;
+}
+
+/* 分隔线：昨天 / 某月某日 */
+.sep {
+  align-self: center;
+  padding: 6px 10px;
+  color: var(--ink3);
+  font-size: 10.5px;
+  letter-spacing: .04em;
+}
+
+/* ---------- 卡片 ---------- */
+
+.msg.card {
+  align-self: center;
+  max-width: 88%;
+}
+
+.card-bubble {
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--rust);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg-tag {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--rust-soft);
+  color: var(--rust);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  line-height: 1.5;
+}
+
+.msg.card .meta {
+  text-align: center;
+}
+
+/* ---------- 图片 ---------- */
+
+.bubble.img-bubble {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  white-space: normal;
+}
+
+.msg.right .bubble.img-bubble {
+  border: 0;
+  background: transparent;
+}
+
+.img-box {
+  position: relative;
+  width: min(218px, 62vw);
+  min-height: 118px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(140deg, #E8D8C4 0%, #D9C3A8 46%, #C9AE8E 100%);
+  white-space: normal;
+}
+
+.msg-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 300px;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity .12s linear;
+}
+
+.msg-img.loaded {
+  opacity: 1;
+}
+
+.img-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  color: rgba(46, 41, 33, .45);
+  font-size: 11px;
+  text-align: center;
+}
+
+.img-box.has-image .img-placeholder {
+  display: none;
+}
+
+.img-box.failed {
+  background: var(--soft);
+}
+
+.img-box.failed .img-placeholder {
+  display: flex;
+  color: var(--ink3);
+}
+
+/* ---------- 关门后的暗层 ---------- */
+
+.closed-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px 36px 96px;
+  background: rgba(46, 41, 33, .94);
+  color: #FBF8F3;
+  text-align: center;
+}
+
+.room-app.is-closed .closed-veil {
+  display: flex;
+}
+
+.room-app.is-closed .room-main {
+  background: var(--ink);
+}
+
+.room-app.is-closed .feed {
+  opacity: .14;
+  filter: grayscale(1);
+  pointer-events: none;
+}
+
+.closed-handle {
+  width: 58px;
+  height: 4px;
+  margin-bottom: 8px;
+  border-radius: 3px;
+  background: rgba(251, 248, 243, .42);
+  box-shadow: 0 0 14px rgba(251, 248, 243, .45);
+}
+
+.closed-quote {
+  margin: 0;
+  color: rgba(251, 248, 243, .94);
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.closed-sub {
+  margin: 0;
+  color: rgba(251, 248, 243, .5);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+/* ---------- 输入区 ---------- */
+
+.composer {
+  flex: 0 0 auto;
+  background: var(--bg);
+}
+
+.composer-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line2);
+}
+
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.icon-btn:hover {
+  background: var(--soft2);
+}
+
+.icon-btn:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+.icon-btn .ic {
+  width: 20px;
+  height: 20px;
+}
+
+.chat-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 42px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  outline: none;
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.chat-input::placeholder {
+  color: var(--ink3);
+}
+
+.chat-input:focus {
+  border-color: var(--ink);
+  background: var(--card);
+}
+
+.send-btn {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--bg);
+  cursor: pointer;
+}
+
+.send-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.send-btn .ic {
+  width: 19px;
+  height: 19px;
+}
+
+/* 关门后的输入区 */
+.closed-composer {
+  /* ../styles.css 里原型的规则是 display:none，这里必须显式覆盖 */
+  display: block;
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(251, 248, 243, .12);
+  background: var(--ink);
+}
+
+.closed-line {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 1px solid rgba(251, 248, 243, .2);
+  border-radius: 16px;
+  background: rgba(251, 248, 243, .10);
+  color: rgba(251, 248, 243, .92);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.closed-line:hover {
+  border-color: rgba(251, 248, 243, .38);
+  background: rgba(251, 248, 243, .14);
+}
+
+/* 写卡 */
+.card-composer {
+  /* 同样覆盖 ../styles.css 里的 display:none */
+  display: block;
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(251, 248, 243, .12);
+  background: var(--ink);
+}
+
+.card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 46px;
+  padding: 0 14px;
+  border: 1px solid rgba(251, 248, 243, .18);
+  border-radius: 14px;
+  outline: none;
+  background: rgba(251, 248, 243, .10);
+  color: #FBF8F3;
+  font: inherit;
+  font-size: 14px;
+}
+
+.card-input::placeholder {
+  color: rgba(251, 248, 243, .42);
+}
+
+.card-input:focus {
+  border-color: rgba(251, 248, 243, .42);
+  background: rgba(251, 248, 243, .14);
+}
+
+.card-send {
+  flex: 0 0 auto;
+  height: 46px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: #FBF8F3;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.card-send:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.card-foot .link {
+  color: rgba(251, 248, 243, .58);
+}
+
+.card-foot .link:hover {
+  color: #FBF8F3;
+}
+
+.card-foot .count,
+.sheet-panel .count {
+  color: rgba(251, 248, 243, .5);
+}
+
+.count {
+  color: var(--ink3);
+  font-size: 10.5px;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+
+/* ---------- 底部小面板 ---------- */
+
+.sheet-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+}
+
+.sheet-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(46, 41, 33, .48);
+}
+
+.sheet-panel {
+  position: relative;
+  width: 100%;
+  padding: 18px 20px calc(22px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0;
+  background: var(--ink);
+  color: #FBF8F3;
+  box-shadow: 0 -10px 30px rgba(46, 41, 33, .18);
+}
+
+.sheet-handle {
+  width: 54px;
+  height: 4px;
+  margin: 0 auto 16px;
+  border-radius: 2px;
+  background: rgba(251, 248, 243, .32);
+}
+
+.sheet-title {
+  margin: 0 0 12px;
+  color: #FBF8F3;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+.sheet-line {
+  display: block;
+  width: 100%;
+  height: 50px;
+  padding: 0 15px;
+  border: 1px solid rgba(251, 248, 243, .16);
+  border-radius: 14px;
+  outline: none;
+  background: rgba(251, 248, 243, .10);
+  color: #FBF8F3;
+  font: inherit;
+  font-size: 15px;
+}
+
+.sheet-line::placeholder {
+  color: rgba(251, 248, 243, .42);
+}
+
+.sheet-line:focus {
+  border-color: rgba(251, 248, 243, .42);
+  background: rgba(251, 248, 243, .14);
+}
+
+.sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.sheet-actions .btn {
+  width: auto;
+  height: 42px;
+  margin: 0;
+  padding: 0 20px;
+}
+
+.sheet-actions .btn.ghost {
+  border-color: rgba(251, 248, 243, .24);
+  color: #FBF8F3;
+}
+
+.sheet-actions .btn.ghost:hover {
+  background: rgba(251, 248, 243, .08);
+}
+
+.sheet-actions .btn.dark {
+  border-color: #FBF8F3;
+  background: #FBF8F3;
+  color: var(--ink);
+}
+
+.sheet-actions .btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+/* ---------- toast ---------- */
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  z-index: 50;
+  max-width: calc(100% - 40px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(46, 41, 33, .94);
+  color: #FBF8F3;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0;
+  pointer-events: none;
+  text-align: center;
+  transform: translateX(-50%) translateY(4px);
+  transition: opacity .16s ease, transform .16s ease;
+}
+
+.toast.on {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* ---------- 桌面 ---------- */
+
+@media (min-width: 640px) {
+  body {
+    align-items: center;
+    padding: 24px 0;
+  }
+
+  .room-app {
+    height: min(900px, calc(100dvh - 48px));
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    box-shadow: var(--shadow);
+  }
+}
+
+/* 很矮的窗口：给消息区留够高度 */
+@media (max-height: 560px) {
+  .room-top {
+    padding-top: 12px;
+  }
+
+  .door-strip {
+    padding-bottom: 8px;
+  }
+
+  .closed-veil {
+    gap: 8px;
+    padding-bottom: 64px;
+  }
+}
