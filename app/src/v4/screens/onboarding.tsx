@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Btn, Field, Note, Pad, Page, Sub, Title, useKeyboardPad } from '../ui';
 import { C } from '../theme';
@@ -80,6 +80,7 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
   const nav = useNav();
   const kbPad = useKeyboardPad();
   const [phone, setPhone] = useState('');
+  const [name, setName] = useState('');
   const [p1, setP1] = useState('');
   const [p2, setP2] = useState('');
   const [agree, setAgree] = useState(false);
@@ -89,12 +90,14 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
   async function go() {
     setErr('');
     if (!/^1[3-9]\d{9}$/.test(phone)) return setErr('手机号不对');
+    const nm = name.trim();
+    if (nm && ([...nm].length > 5 || /\s/.test(nm))) return setErr('昵称 1–5 个字，不能有空格');
     if (p1.length < 8) return setErr('密码至少 8 位');
     if (p1 !== p2) return setErr('两次密码不一样');
     if (!agree) return setErr('先同意协议');
     setBusy(true);
     try {
-      const d = await api.register(phone, p1);
+      const d = await api.register(phone, p1, undefined, nm || undefined);
       setToken(d.token);
       onLoggedIn(d.user);
       nav.go('room');
@@ -112,6 +115,7 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
         <View style={{ height: 30 }} />
         <Title>注册</Title>
         <Field placeholder="手机号" value={phone} onChangeText={setPhone} keyboardType="number-pad" maxLength={11} />
+        <Field placeholder="昵称（1–5 字，可不填）" value={name} onChangeText={setName} maxLength={5} />
         <Field placeholder="密码（至少 8 位）" value={p1} onChangeText={setP1} secureTextEntry />
         <Field placeholder="再次输入密码" value={p2} onChangeText={setP2} secureTextEntry />
         <Pressable onPress={() => setAgree(!agree)} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14 }}>

@@ -112,8 +112,9 @@ export function pickName(taken = [], round = 0) {
   const free = NAME_POOL.filter((n) => !used.has(n.toLowerCase()));
   if (round === 0 && free.length) return free[Math.floor(Math.random() * free.length)];
   const base = free[0] || NAME_POOL[0];
+  const roomForSuffix = Math.max(1, 5 - len(base)); // 名字总长不超过 5
   for (let i = 2 + round; ; i += 1) {
-    const candidate = `${base}${i}`;
+    const candidate = `${base}${String(i).slice(-roomForSuffix)}`;
     if (!used.has(candidate.toLowerCase())) return candidate;
   }
 }
@@ -123,6 +124,15 @@ export function validRoomName(name) {
   if (typeof name !== 'string') return false;
   const t = name.trim();
   return t.length > 0 && len(t) <= 12;
+}
+
+/** 用户名（卡里会用到）：1–5 个字符，不能有空白/控制字符 */
+export function validUserName(name) {
+  if (typeof name !== 'string') return false;
+  const t = name.trim();
+  if (!t || len(t) > 5) return false;
+  if (/\s/.test(t)) return false;
+  return true;
 }
 
 /** 房间码：6 位，字母+数字，去掉 0/1/I/O/L */

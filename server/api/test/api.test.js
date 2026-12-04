@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import net from 'node:net';
 import http from 'node:http';
-import { pickName, hasControlChars } from '../src/domain.js';
+import { pickName, hasControlChars, validUserName } from '../src/domain.js';
 import { createMemoryRepo } from '../src/store-memory.js';
 import { buildCardText, syncDayCards, revsFor } from '../src/cards.js';
 import { writeCard, cleanCardText, buildCardPrompt, previousRev } from '../src/card-writer.js';
@@ -1262,4 +1262,22 @@ test('输出校验：超过硬上限按句子截断', () => {
   const cut = cleanCardText(long, 21);
   assert.ok(cut.length <= 40, `长度 ${cut.length}`);
   assert.ok(cut.endsWith('。') || cut.endsWith('…'));
+});
+
+test('昵称：1–5 个字符，不能有空白', () => {
+  assert.equal(validUserName('小满'), true);
+  assert.equal(validUserName('一二三四五'), true);
+  assert.equal(validUserName('一二三四五六'), false);
+  assert.equal(validUserName('小 满'), false);
+  assert.equal(validUserName('   '), false);
+  assert.equal(validUserName(123), false);
+  assert.equal(validUserName('😀😀😀😀😀'), true);
+});
+
+test('自动名不超过 5 字', () => {
+  const all = ['小满', '青禾', '南风', '白露', '阿灯', '小岛', '北岸', '麦子'];
+  for (let round = 0; round < 5; round += 1) {
+    const n = pickName(all, round);
+    assert.ok([...n].length <= 5, n);
+  }
 });

@@ -269,6 +269,10 @@ async function main() {
     if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
     if (!D.validPhone(b.phone)) return fail(res, 422, 'bad_phone', '手机号不对');
     if (!D.validPassword(b.password)) return fail(res, 422, 'weak_password', '密码至少 8 位');
+    const wantedName = typeof b.name === 'string' ? b.name.trim() : '';
+    if (wantedName && (!D.validUserName(wantedName) || !D.visibleText(wantedName) || D.hasControlChars(wantedName))) {
+      return fail(res, 422, 'bad_name', '名字 1–5 字');
+    }
     if (await repo.findUserByPhone(b.phone)) return fail(res, 409, 'phone_taken', '这个手机号注册过');
 
     // 先验房间码，再建账号：码不对不该留下一个没有房间的半成品账号
@@ -315,7 +319,7 @@ async function main() {
     if (room) {
       const slot = members.some((m) => m.slot === 1) ? 2 : 1;
       try {
-        me = await joinWithName(user, room.id, slot, members);
+        me = await joinWithName(user, room.id, slot, members, wantedName);
       } catch (e) {
         // 并发进房：位置被抢了，唯一索引会拦；对外还是「满员」
         if (e && e.code === '23505') return fail(res, 409, 'room_full', '这个房间已经满了');
@@ -327,7 +331,7 @@ async function main() {
       }
     } else {
       room = await repo.createRoom({ name: '我们的房间', joinCode: code() });
-      me = await joinWithName(user, room.id, 1, []);
+      me = await joinWithName(user, room.id, 1, [], wantedName);
     }
     const token = newToken();
     await repo.createSession(user.id, token);
@@ -535,7 +539,11 @@ async function main() {
     }
     limit.reset();
     const slot = members.some((m) => m.slot === 1) ? 2 : 1;
-    const wanted = D.validRoomName(b.name) && D.visibleText(b.name) && !D.hasControlChars(b.name) ? b.name.trim() : '';
+    const wantedRaw = typeof b.name === 'string' ? b.name.trim() : '';
+    if (wantedRaw && (!D.validUserName(wantedRaw) || !D.visibleText(wantedRaw) || D.hasControlChars(wantedRaw))) {
+      return fail(res, 422, 'bad_name', '名字 1–5 字');
+    }
+    const wanted = wantedRaw;
     let u;
     try {
       u = await joinWithName(user, room.id, slot, members, wanted);

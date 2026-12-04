@@ -68,8 +68,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  register: (phone: string, password: string, code?: string) =>
-    call<{ token: string; user: Me; room: Room }>('POST', '/v1/auth/register', { phone, password, code }),
+  register: (phone: string, password: string, code?: string, name?: string) =>
+    call<{ token: string; user: Me; room: Room }>('POST', '/v1/auth/register', { phone, password, code, name }),
   login: (phone: string, password: string) =>
     call<{ token: string; user: Me; room?: Room }>('POST', '/v1/auth/login', { phone, password }),
   state: () => call<{ today: string; room: Room | null; me: Me; doors: { by: string; line: string }[] }>('GET', '/v1/room/state'),

@@ -1,4 +1,4 @@
-﻿-- 房间 · 数据库结构
+-- 房间 · 数据库结构
 -- 依据：docs/DATA-MODEL.md（v0.2）+ docs/DECISIONS.md（已定的十件事）
 -- 目标：PostgreSQL 16
 -- 说明：本文件按「依赖顺序」建表，可直接整段执行。
@@ -73,7 +73,7 @@ create table users (
 
   constraint phone_shape check (phone is null or phone ~ '^1[3-9][0-9]{9}$'),
   constraint slot_domain check (slot is null or slot in (1, 2)),
-  constraint name_len    check (username is null or char_length(btrim(username)) between 1 and 12),
+  constraint name_len    check (username is null or char_length(btrim(username)) between 1 and 5),
   -- 房间、名次、名字要么全空（还没进房），要么全有
   constraint room_fields_together
     check ((room_id is null) = (slot is null) and (room_id is null) = (username is null)),
