@@ -28,7 +28,7 @@ cd server/api
 node test/api.test.js
 ```
 
-64 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
+73 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
 改密码 / 换手机号 / 注销冷却与撤销 / 单设备顶号 / 登录限流 / 临时密码强制改密 / 图片与语音 / 21 天清理 /
 每日卡与 7/14/21 压缩 / 选句与逐级压缩 / 大模型写卡（成功、降级、限次、清洗） /
 以及对抗性测试找出的 14 个问题的回归（非字符串密码、超长 clientId、脏 quoteId、控制字符、零宽字符、
@@ -89,13 +89,17 @@ node test/phase0.edge.mjs     # 8 项：空白/零宽、120 秒边界、第 20/2
 | `ACCOUNT_DELETE_SECONDS` | `604800`（7 天） | 注销冷却期；测试里用 `1` 把它压成一秒 |
 | `ROOM_ADMIN_TOKEN` | 空 | 运维口令；设了才有 `/v1/admin/temp-password`，不设等于接口不存在 |
 | `MEDIA_DIR` | `data/media` | 图片 / 语音落盘目录（`media` 表只存文件名） |
-| `PURGE_ENABLED` | 空 | 设 `1` 才真执行 21 天清理；不设 = dry-run，只打日志 |
+| `PURGE_ENABLED` | 空 | 设 `1` 才真执行 21 天清理；不设 = dry-run，只打日志（也不写 rev21） |
 | `LLM_BASE_URL` | 空 | OpenAI 兼容接口的根地址，如 `https://api.deepseek.com/v1` |
 | `LLM_API_KEY` | 空 | 模型 key；只从环境变量读，不写日志、不回传 |
 | `LLM_MODEL` | 空 | 模型名，如 `deepseek-chat`；三项都填才会调模型 |
 | `LLM_TIMEOUT_MS` | `20000` | 单次调用超时 |
+| `LLM_MAX_INPUT_CHARS` | `3000` | 一次能给模型多少字的消息（超出的句子不进上下文） |
+| `LLM_THINKING` | `disabled` | `enabled` 才开思考模式；写卡默认关（会把正文挤掉） |
 | `CARD_LLM_MAX_PER_RUN` | `30` | 每轮扫描最多调几次模型，防止首次启动把历史天数全打一遍 |
-| `CARD_MAX_IMAGES` | `6` | 每天最多带几张图给模型（最近的优先） |
+| `CARD_STRATEGY` | `ladder` | `ladder` = 逐级压缩（默认）；`direct` = 每档重看原文（只用于对照） |
+| `CARD_EXTRACT` | `1` | `1` = rev1 先抽事实 JSON 再写；`0` = 关掉事实层 |
+| `CARD_MAX_IMAGES` | `6` | 每天最多带几张图给模型（按会话轮转 + 连拍合并，不是「最近几张」） |
 | `CARD_IMAGE_MAX_BYTES` | `8 MiB` | 单张图上限，超过跳过 |
 | `CARD_IMAGES_TOTAL_BYTES` | `24 MiB` | 一天图片总量上限，超过跳过 |
 
@@ -103,7 +107,7 @@ node test/phase0.edge.mjs     # 8 项：空白/零宽、120 秒边界、第 20/2
 
 ## 大模型写卡（可选）
 
-每日卡默认用确定性摘要（取原句、给条数）。配了模型后，改成让模型写：
+每日卡默认用确定性兜底（引原话、不提图、不数条）。配了模型后，改成让模型写：
 
 ```bash
 # server/.env（不要提交）
@@ -112,16 +116,42 @@ LLM_API_KEY=sk-xxxx
 LLM_MODEL=deepseek-chat
 ```
 
+流水线（`CARD_STRATEGY=ladder` 默认）：
+
+```
+当天消息 + 图片
+  ↓ ① 选材：文字分桶选句；图片按会话轮转 + 连拍合并（6 / 3 / 1 / 0）
+  ↓ ② 抽取：一天一次，输出事实 JSON（两人共用，不落库）
+  ↓ ③ 写 rev1：只按事实 JSON 写，不再看图
+  ↓ ④ 压缩：rev7 压 rev1、rev14 压 rev7、rev21 压 rev14（先写卡，再删原文）
+  ↓ ⑤ 校验：第三人称 / 提图词 / 评价词 / 因果 / 昵称 / 引用数 / 长度 → 不过就重写一次
+```
+
 规则：
 
-- **只依据当天消息**：prompt 里逐条给「我：…」「TA：…」，要求不编造、不评价、不写标题、不用 emoji。
-- **四档长度**：rev=1 写 80–180 字，rev=7 写 40–80 字，rev=14 一行 ≤40 字，rev=21 一行事实 ≤30 字。
-- **失败降级**：超时 / 4xx / 5xx / 空返回 → 落一行事实，`status='degraded'`；下一轮扫描会拿模型结果把它升级成 `ok`。
+- **只依据当天消息**：prompt 里逐条给「昵称：…」，要求不编造、不评价、不写标题、不用感叹号。
+- **四档长度**：按当天「选中的」文字量算 C，`L1=0.45C`、`L7=0.6L1`、`L14=0.55L7`、`L21=0.4L14`；rev21 是「日期 · 一句事实」，含日期 ≤45 字。
+- **失败降级**：超时 / 4xx / 5xx / 空返回 / 两次校验都不过 → 落一行事实（引原话），`status='degraded'`；下一轮扫描会拿模型结果把它升级成 `ok`（rev21 除外：定型后原文已删）。
 - **限次**：一轮扫描最多 `CARD_LLM_MAX_PER_RUN` 次；用完的卡留在下一轮。同一张卡已有 `ok` 就不再调用。
-- **省钱**：只有图片/语音、没有文字的一天不调模型（直接确定性摘要）。
+- **省钱**：只有图片/语音、没有文字的一天不调模型（直接确定性兜底）；事实层一天只抽一次，两个人共用。
 - **隐私**：消息正文会发给模型服务方；接第三方前先确认这件事能接受。
 
-调模型的上限、重试、清洗都在 `src/card-writer.js` / `src/llm.js`，与调度（`server.js` 的 sweep）分开。
+调模型的上限、重试、清洗、校验都在 `src/card-writer.js`，事实层在 `src/card-facts.js`，与调度（`server.js` 的 sweep）分开。
+
+想看真实输出又不想写库：
+
+```bash
+cd server/api
+node scripts/card-preview.mjs --fixture 01-normal                        # 四档正文 + 字数/状态/违规码
+node scripts/card-preview.mjs --fixture 01-normal --strategy direct     # 对照：每档重看原文
+node scripts/card-preview.mjs --all --json > out/preview.json           # 20 个固定样例全跑
+```
+
+评测（20 天 × 任意策略）：
+
+```bash
+node test/cards.eval.mjs --strategy direct,ladder --out out/cards.csv
+```
 
 卡的写作标准（口吻、情绪边界、动态长度、验收）见 [`docs/CARD-STANDARD.md`](../../docs/CARD-STANDARD.md)。
 
@@ -152,8 +182,11 @@ LLM_MODEL=deepseek-chat
 | POST | `/v1/messages/:id/recall` | 2 分钟内可撤 |
 | POST | `/v1/door/close` | 关门那句不能空、≤24 字 |
 | POST | `/v1/door/knock` | 开门必须带卡，卡片进消息流 |
-| GET | `/v1/days/:date` | 那一天的日记、此刻、留的状态、`closed`（那天是否已收走） |
+| GET | `/v1/days/:date` | 那一天的日记（`rev` / `text` / `photos` / `status`）、此刻、留的状态、自己的 `marks`、`closed`（那天是否已收走） |
 | GET | `/v1/days/:date/originals` | 那天的原文，**只有留过的日子才有** |
+| GET | `/v1/days/:date/marks` | 自己的特别记忆（含 `messageId` 与文字快照） |
+| POST | `/v1/days/:date/marks` | 标一条：`messageId` 或 `text`；同一条消息每人只有一条 |
+| DELETE | `/v1/days/:date/marks/:id` | 删自己那条；别人的删不到（404） |
 | POST | `/v1/days/:date/keep` | 留（第 1–20 天）；留的当下那天从房间收走 |
 | DELETE | `/v1/days/:date/keep` | 取消自己那一票（第 21 天后锁定）；两人都撤就放回房间 |
 | PUT | `/v1/days/:date/moment` | 此刻，一人一条 |

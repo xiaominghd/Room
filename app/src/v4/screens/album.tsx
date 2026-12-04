@@ -85,6 +85,10 @@ export function DayCard() {
   const kept = day.keeps.me || day.keeps.them;
   const canKeep = day.age >= 1 && day.age < 21;
   const canUnkeep = canKeep && day.keeps.me;
+  // 照片是数组（接口回 card.photos）；没有数组时退回老的数量字段
+  const photos: { id: string }[] = day.photoList
+    || Array.from({ length: day.photos || 0 }, (_, i) => ({ id: String(i) }));
+  const hasMarks = !!(day.marks && day.marks.length);
 
   return (
     <Page>
@@ -93,10 +97,10 @@ export function DayCard() {
         <Text style={st.aiTag}>AI 整理</Text>
         <Text style={st.dayText}>{day.card?.my}</Text>
 
-        {day.photos ? (
+        {photos.length ? (
           <View style={st.photos}>
-            {Array.from({ length: day.photos }).map((_, i) => (
-              <View key={i} style={st.photo} onTouchEnd={() => nav.open('image-viewer')} />
+            {photos.map((p) => (
+              <View key={p.id} style={st.photo} onTouchEnd={() => nav.open('image-viewer')} />
             ))}
           </View>
         ) : null}
@@ -112,21 +116,7 @@ export function DayCard() {
         {day.moment?.me ? <Text style={st.momentTx}>小满：{day.moment.me}</Text> : null}
         {day.moment?.them ? <Text style={st.momentTx}>{THEM.name}：{day.moment.them}</Text> : null}
 
-        {day.marks && day.marks.length ? (
-          <>
-            <View style={st.divider} />
-            <Text style={st.secTitle}>特别记忆</Text>
-            {day.marks.map((mk, i) => (
-              <View key={i} style={st.mark}>
-                <Text style={st.markTx}>{mk}</Text>
-                <Pressable onPress={() => nav.open('delete-mark')} hitSlop={8}>
-                  <Text style={st.smallLink}>删</Text>
-                </Pressable>
-              </View>
-            ))}
-          </>
-        ) : null}
-
+        {/* 特别记忆不在卡里：只在「看那天的原文」里打一个小点 */}
         <View style={[st.divider, { marginTop: 24 }]} />
         <View style={st.actions}>
           {kept ? <Text style={st.keptTag}>留过</Text> : null}
@@ -141,7 +131,7 @@ export function DayCard() {
               <Text style={st.actLink}>留这一天</Text>
             </Pressable>
           )}
-          {kept ? (
+          {kept || hasMarks ? (
             <Pressable onPress={() => nav.go('day-originals', day.key)} hitSlop={8}>
               <Text style={st.actLink}>看那天的原文</Text>
             </Pressable>
@@ -170,22 +160,27 @@ export function DayOriginals() {
             const mine = m.from === 'me';
             return (
               <View key={m.id} style={{ marginVertical: 5, alignItems: mine ? 'flex-end' : 'flex-start' }}>
-                <View
-                  style={[
-                    st.bubble,
-                    mine ? st.bubbleMine : st.bubbleTheirs,
-                    mine ? { borderBottomRightRadius: 6 } : { borderBottomLeftRadius: 6 },
-                  ]}
-                >
-                  {m.kind === 'voice' ? (
-                    <Text style={[st.bubbleTx, mine && { color: C.bg }]}>▶ {m.dur}</Text>
-                  ) : m.kind === 'image' ? (
-                    <View style={st.imgBox}>
-                      <Text style={st.imgPlace}>{m.place || ''}</Text>
-                    </View>
-                  ) : (
-                    <Text style={[st.bubbleTx, mine && { color: C.bg }]}>{m.body}</Text>
-                  )}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {mine && m.marked ? <View style={st.markDot} /> : null}
+                  <View
+                    style={[
+                      st.bubble,
+                      mine ? st.bubbleMine : st.bubbleTheirs,
+                      mine ? { borderBottomRightRadius: 6 } : { borderBottomLeftRadius: 6 },
+                    ]}
+                  >
+                    {m.kind === 'voice' ? (
+                      <Text style={[st.bubbleTx, mine && { color: C.bg }]}>▶ {m.dur}</Text>
+                    ) : m.kind === 'image' ? (
+                      <View style={st.imgBox}>
+                        <Text style={st.imgPlace}>{m.place || ''}</Text>
+                      </View>
+                    ) : (
+                      <Text style={[st.bubbleTx, mine && { color: C.bg }]}>{m.body}</Text>
+                    )}
+                  </View>
+                  {/* 特别记忆只在原文页留一个小点：只有自己标的才看得见 */}
+                  {!mine && m.marked ? <View style={st.markDot} /> : null}
                 </View>
                 <Text style={st.time}>{m.time}</Text>
               </View>
@@ -245,19 +240,7 @@ const st = StyleSheet.create({
   secTitle: { fontSize: 12, fontWeight: '600', color: C.ink2, marginBottom: 8 },
   smallLink: { fontSize: 11, color: C.ink3 },
   momentTx: { fontSize: 14, lineHeight: 26, color: C.ink },
-  mark: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.line,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 8,
-  },
-  markTx: { fontSize: 13, color: C.ink, flex: 1, marginRight: 10 },
+  markDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.rust },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingTop: 16 },
   keptTag: { fontSize: 12, fontWeight: '600', color: C.rust },
   actLink: { fontSize: 12.5, color: C.ink2 },

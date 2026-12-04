@@ -10,9 +10,9 @@ import http from 'node:http';
 import { pickName, hasControlChars, validUserName } from '../src/domain.js';
 import { createMemoryRepo } from '../src/store-memory.js';
 import { buildCardText, syncDayCards, revsFor } from '../src/cards.js';
-import { writeCard, cleanCardText, buildCardPrompt, previousRev } from '../src/card-writer.js';
+import { writeCard, cleanCardText, buildCardPrompt, previousRev, validateCard, personNames } from '../src/card-writer.js';
 import { selectForCard, similarity, contentUnits } from '../src/card-select.js';
-import { loadDayImageBlocks } from '../src/card-images.js';
+import { loadDayImageBlocks, pickDayPhotos, photoLimitFor } from '../src/card-images.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -888,7 +888,7 @@ test('撤回的消息不再出现在房间里', async () => {
 // 每日卡 / 压缩
 // ---------------------------------------------------------------------------
 
-test('每日卡：rev 越大越短，且至少留一行事实', () => {
+test('每日卡兜底：不提图、不数条、rev 越大越短', () => {
   const messages = [
     { kind: 'text', body: '今天去了江边，风很大' },
     { kind: 'text', body: '回来路上买了橘子' },
@@ -900,10 +900,18 @@ test('每日卡：rev 越大越短，且至少留一行事实', () => {
   const r14 = buildCardText({ day: '2026-11-20', messages, rev: 14 });
   const r21 = buildCardText({ day: '2026-11-20', messages, rev: 21 });
 
-  assert.ok(r1.includes('江边') && r1.includes('1 张图'), r1);
-  assert.ok(r7.length < r1.length, `${r7} 应该比 ${r1} 短`);
-  assert.ok(r14.length <= r7.length + 2, `${r14} 应该不比 ${r7} 长`);
-  assert.ok(r21.includes('11 月 20 日') && r21.includes('4 条'), r21);
+  assert.ok(r1.includes('江边'), r1);
+  // 标准 §3：正文不写「图 / 照片 / 拍 / 画面里」；§6：rev21 不许是「日期 · N 条」
+  for (const t of [r1, r7, r14, r21]) {
+    assert.doesNotMatch(t, /图|照片|画面|镜头/, t);
+    assert.doesNotMatch(t, /\d+\s*条/, t);
+  }
+  assert.ok(r1.length >= r7.length, `${r7} 应该不比 ${r1} 长`);
+  assert.ok(r7.length >= r14.length, `${r14} 应该不比 ${r7} 长`);
+  // rev21 带日期前缀，长度按去掉前缀的正文比
+  const body21 = r21.replace(/^\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*·\s*/, '');
+  assert.ok(r14.length >= body21.length, `${r21} 应该不比 ${r14} 长`);
+  assert.ok(r21.startsWith('11 月 20 日 · '), r21);
   for (const t of [r1, r7, r14, r21]) {
     assert.ok(t.length > 0 && t.length <= 1200, `${t} 长度 ${t.length}`);
   }
@@ -914,10 +922,13 @@ test('每日卡：没有消息也给一张（一行事实）', () => {
   assert.match(t, /没有留下话/);
 });
 
-test('每日卡的档位：留过只补 rev=1；第 8 天补 1/7；第 15 天补 1/7/14', () => {
+test('每日卡的档位：留过只补 rev=1；第 8 天补 1/7；第 15 天补 1/7/14；第 21 天才出 21', () => {
   assert.deepEqual(revsFor(8, false), [1, 7]);
   assert.deepEqual(revsFor(15, false), [1, 7, 14]);
   assert.deepEqual(revsFor(15, true), [1]);
+  assert.deepEqual(revsFor(21, false), [1, 7, 14, 21]);
+  // dry-run（不删原文）时不能提前定型
+  assert.deepEqual(revsFor(21, false, false), [1, 7, 14]);
 });
 
 test('syncDayCards：一人一篇、不覆盖已有版本、留过不压缩', async () => {
@@ -1014,7 +1025,7 @@ test('大模型写卡：成功用模型、失败降级、预算用完不再调',
     req.resume();
     req.on('end', () => {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ message: { content: '「江边风很大，我们买了橘子。」' } }] }));
+      res.end(JSON.stringify({ choices: [{ message: { content: '江边风很大，两个人买了两斤橘子。' } }] }));
     });
   });
   await new Promise((r) => mock.listen(0, '127.0.0.1', r));
@@ -1027,7 +1038,7 @@ test('大模型写卡：成功用模型、失败降级、预算用完不再调',
     const ok = await writeCard({ day: '2026-11-20', rev: 1, messages, user });
     assert.equal(ok.status, 'ok');
     assert.equal(ok.source, 'llm');
-    assert.equal(ok.text, '江边风很大，我们买了橘子。');
+    assert.equal(ok.text, '江边风很大，两个人买了两斤橘子。');
 
     // 只有图片、没有文字：不调模型
     const noText = await writeCard({ day: '2026-11-20', rev: 1, messages: [{ kind: 'image', senderId: 'u1' }], user });
@@ -1036,11 +1047,12 @@ test('大模型写卡：成功用模型、失败降级、预算用完不再调',
     await new Promise((r) => mock.close(r));
   }
 
-  // 模型不可达：降级成一行事实
+  // 模型不可达：降级成一行事实（引原话，不提图、不数条）
   const bad = await writeCard({ day: '2026-11-20', rev: 1, messages, user });
   assert.equal(bad.status, 'degraded');
   assert.equal(bad.source, 'fallback');
-  assert.ok(bad.text.includes('11 月 20 日'));
+  assert.ok(bad.text.includes('「'), bad.text);
+  assert.doesNotMatch(bad.text, /图|照片|画面|\d+\s*条/, bad.text);
 
   // 预算用完：不调模型，直接降级
   const budgeted = await writeCard({ day: '2026-11-20', rev: 1, messages, user, budget: { left: 0 } });
@@ -1110,7 +1122,7 @@ test('选句：纯语气词不占预算，双方等权', () => {
   assert.equal(picked[0].body, '今天去了江边');
 });
 
-test('内容量 C：文字字数 + 8×图 + 12×语音，撤回不算', () => {
+test('内容量 C：只算选中的文字 + 8×图 + 12×语音，撤回和语气词不算', () => {
   const c = contentUnits([
     { kind: 'text', body: '今天去了江边' },
     { kind: 'image' },
@@ -1118,7 +1130,14 @@ test('内容量 C：文字字数 + 8×图 + 12×语音，撤回不算', () => {
     { kind: 'text', body: '！' },
     { kind: 'text', body: '撤回的', recalledAt: '2026-01-01' },
   ]);
-  assert.equal(c, 6 + 8 + 12 + 1);
+  // 「！」被判成语气词，不进 C：否则一个感叹号就能把目标长度抬起来
+  assert.equal(c, 6 + 8 + 12);
+});
+
+test('内容量 C：一整屏「哈哈哈」不会被算成内容', () => {
+  const spam = Array.from({ length: 50 }, (_, i) => ({ seq: i + 1, kind: 'text', body: '哈哈哈' }));
+  const c = contentUnits([...spam, { seq: 99, kind: 'text', body: '笑死，眼泪出来了' }]);
+  assert.equal(c, String('笑死，眼泪出来了').length);
 });
 test('选句：受字符预算约束', () => {
   const messages = [
@@ -1144,7 +1163,7 @@ test('逐级压缩：rev=7 的 prompt 只拿上一版，不再看原文', async 
       previousText: '第一版的正文',
       deps: { strategy: 'ladder', chat: async (p) => { captured = p; return '压过的一版'; } },
     });
-    assert.equal(out.text, '压过的一版');
+    assert.equal(out.text, '压过的一版。');
     assert.equal(out.source, 'llm-ladder');
     assert.match(captured.user, /上一版/);
     assert.match(captured.user, /第一版的正文/);
@@ -1183,7 +1202,7 @@ test('逐级压缩：sync 会把上一档正文传给 rev=7', async () => {
   assert.equal(previousRev(21), 14);
 });
 
-test('图片块：最多 6 张、最近优先、data URL、detail low', async () => {
+test('图片块：最多 6 张、按时间顺序（不是「最近的几张」）、data URL、detail low', async () => {
   const repo = createMemoryRepo();
   const room = await repo.createRoom({ name: '图房', joinCode: null });
   const msgs = [];
@@ -1198,9 +1217,29 @@ test('图片块：最多 6 张、最近优先、data URL、detail low', async ()
   assert.equal(blocks.length, 6);
   assert.equal(blocks[0].image_url.url.includes('data:image/png;base64,'), true);
   assert.equal(blocks[0].image_url.detail, 'low');
-  // 最近 6 张：m3..m8
+  // 一个会话里 8 个簇：轮转给 2 张，剩下按分数补齐，最后按时间升序 → m1..m6
   const decoded = blocks.map((b) => Buffer.from(b.image_url.url.split(',')[1], 'base64')[0]);
-  assert.deepEqual(decoded, [3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(decoded, [1, 2, 3, 4, 5, 6]);
+});
+
+test('选图：连拍合并（≤2 分钟只留一张）、跨会话轮转、每会话最多 2 张', () => {
+  const at = (min) => new Date(Date.UTC(2026, 10, 20, 12, 0, 0) + min * 60000).toISOString();
+  const msgs = [
+    // 会话 1：3 张连拍（0/1/2 分钟）→ 1 个簇
+    { kind: 'image', mediaId: 'a1', seq: 1, createdAt: at(0) },
+    { kind: 'image', mediaId: 'a2', seq: 2, createdAt: at(1) },
+    { kind: 'image', mediaId: 'a3', seq: 3, createdAt: at(2) },
+    // 会话 2（间隔 40 分钟）：2 张，间隔 20 分钟 → 2 个簇
+    { kind: 'image', mediaId: 'b1', seq: 4, createdAt: at(42) },
+    { kind: 'image', mediaId: 'b2', seq: 5, createdAt: at(62) }
+  ];
+  const picked = pickDayPhotos(msgs, { max: 6 });
+  // a 的连拍只留 a1；b 两张都进 → 共 3 张，按时间升序
+  assert.deepEqual(picked.map((p) => p.mediaId), ['a1', 'b1', 'b2']);
+  assert.deepEqual(picked.map((p) => p.order), [1, 2, 3]);
+  // rev 递减：rev14 只留 1 张，rev21 一张不留
+  assert.equal(pickDayPhotos(msgs, { max: photoLimitFor(14) }).length, 1);
+  assert.equal(pickDayPhotos(msgs, { max: photoLimitFor(21) }).length, 0);
 });
 
 test('只有图片的一天：图片只作参考，正文不提图', async () => {
@@ -1214,17 +1253,60 @@ test('只有图片的一天：图片只作参考，正文不提图', async () =>
     assert.ok(Array.isArray(p.user), '有图时 content 是块数组');
     assert.equal(p.user[0].type, 'text');
     assert.match(p.user[0].text, /只有图片/);
-    assert.match(p.user[0].text, /不要提图/);
+    assert.match(p.user[0].text, /不要写「图/);
     assert.equal(p.user[1].type, 'image_url');
 
     let captured = null;
     const out = await writeCard({
       day: '2026-11-20', rev: 1, messages: [], user: { id: 'u1' }, images,
-      deps: { chat: async (args) => { captured = args; return '画面里有蓝色的圆和红色的方块。'; } },
+      deps: { chat: async (args) => { captured = args; return '桌上摆着一张画，蓝色的圆挨着红色的方块。'; } },
     });
     assert.equal(out.status, 'ok');
     assert.equal(out.source, 'llm');
     assert.ok(Array.isArray(captured.user));
+  } finally {
+    if (saved.b === undefined) delete process.env.LLM_BASE_URL; else process.env.LLM_BASE_URL = saved.b;
+    if (saved.k === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = saved.k;
+    if (saved.m === undefined) delete process.env.LLM_MODEL; else process.env.LLM_MODEL = saved.m;
+  }
+});
+
+test('写后校验：提图词 / 第一人称 / 评价词 / 因果 / 昵称 / 计数 都会被打回', async () => {
+  const cases = [
+    ['画面里有蓝色的圆和红色的方块。', 1, 'image_word'],
+    ['江边风很大，我们买了橘子。', 1, 'first_person'],
+    ['那天他们都很幸福。', 1, 'evaluation'],
+    ['因为下雨，所以没去成。', 1, 'causal'],
+    ['11 月 20 日 · 5 条', 21, 'count_phrase'],
+    ['那天小满和阿澄去江边。', 14, 'nickname'],
+  ];
+  for (const [text, rev, code] of cases) {
+    const bad = validateCard(text, { rev, L: 40, day: '2026-11-20', names: ['小满', '阿澄'] });
+    assert.equal(bad.ok, false, `${text} 应该不合规`);
+    assert.ok(bad.codes.includes(code), `${text} 应该报 ${code}，实际 ${bad.codes.join(',')}`);
+  }
+  // 引用里的第一人称不算违规（标准 §3：引用不计入口吻违规）
+  const quoted = validateCard('那天只留了一句「我先睡了」。', { rev: 14, L: 20, day: '2026-11-20', names: ['小满', '阿澄'] });
+  assert.equal(quoted.ok, true, quoted.codes.join(','));
+});
+
+test('写后校验：两次都不过就降级，不无限重试', async () => {
+  const saved = { b: process.env.LLM_BASE_URL, k: process.env.LLM_API_KEY, m: process.env.LLM_MODEL };
+  process.env.LLM_BASE_URL = 'http://127.0.0.1:1/v1';
+  process.env.LLM_API_KEY = 'x';
+  process.env.LLM_MODEL = 'x';
+  let calls = 0;
+  try {
+    const out = await writeCard({
+      day: '2026-11-20', rev: 1,
+      messages: [{ kind: 'text', senderId: 'u1', body: '江边风很大' }],
+      user: { id: 'u1' },
+      deps: { chat: async () => { calls += 1; return '我们去了江边，心里很开心！'; } },
+    });
+    assert.equal(calls, 2, '违规后只重写一次');
+    assert.equal(out.status, 'degraded');
+    assert.equal(out.source, 'invalid');
+    assert.ok(out.codes.includes('first_person'));
   } finally {
     if (saved.b === undefined) delete process.env.LLM_BASE_URL; else process.env.LLM_BASE_URL = saved.b;
     if (saved.k === undefined) delete process.env.LLM_API_KEY; else process.env.LLM_API_KEY = saved.k;
@@ -1276,10 +1358,187 @@ test('昵称：1–5 个字符，不能有空白', () => {
   assert.equal(validUserName('😀😀😀😀😀'), true);
 });
 
+test('事实层：一天抽一次、两个人共用；有事实时 rev1 不再带图', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '事实房', joinCode: null });
+  const a = await repo.createUser({ phone: '13800000086', passwordHash: 'x' });
+  const b = await repo.createUser({ phone: '13800000087', passwordHash: 'x' });
+  await repo.setUserRoom(a.id, room.id, 1, '小满');
+  await repo.setUserRoom(b.id, room.id, 2, '阿澄');
+  const day = await repo.ensureDay(room.id, '2026-01-09');
+  await repo.saveMedia({
+    id: 'f1', roomId: room.id, kind: 'image', contentType: 'image/png', ext: 'png', bytes: Buffer.from([1]),
+  });
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 1, senderId: a.id, kind: 'text', body: '江边风很大', clientId: 'c-f1',
+  });
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 2, senderId: b.id, kind: 'image', mediaId: 'f1', clientId: 'c-f2',
+  });
+
+  const users = await repo.members(room.id);
+  let extractCalls = 0;
+  const facts = { ok: true, facts: { events: [{ who: '两个人', what: '在江边' }], images: [{ order: 1, scene: '江', has_text: false }] } };
+  const writes = [];
+  await syncDayCards(repo, {
+    day: { ...day, day: '2026-01-09' }, age: 15, today: '2026-01-24', users,
+    extract: async () => { extractCalls += 1; return facts; },
+    write: async (args) => {
+      writes.push(args);
+      return { text: `rev${args.rev}`, status: 'ok', source: 'llm-facts' };
+    },
+  });
+
+  assert.equal(extractCalls, 1, '一天只抽一次（两个人共用）');
+  const rev1 = writes.filter((w) => w.rev === 1);
+  assert.equal(rev1.length, 2, '两个人各写一篇');
+  assert.ok(rev1.every((w) => w.facts && w.facts.ok), 'rev1 拿得到事实');
+  assert.ok(rev1.every((w) => w.images.length === 0), '有事实时不再把图发给写卡');
+  assert.ok(writes.every((w) => w.strategy === 'ladder'), '默认策略是 ladder');
+  // 压缩链：rev7 拿 rev1 的正文，rev14 拿 rev7 的
+  assert.equal(writes.find((w) => w.rev === 7).previousText, 'rev1');
+  assert.equal(writes.find((w) => w.rev === 14).previousText, 'rev7');
+});
+
+test('称呼：两个名字都有效且不同才用「A和B」，否则一律「两个人」', () => {
+  assert.equal(personNames('小满', '阿澄'), '小满和阿澄');
+  // 缺一个 → 不能变成单人日记
+  assert.equal(personNames('小满', ''), '两个人');
+  assert.equal(personNames('', '阿澄'), '两个人');
+  // 同名 / 超 5 字 / 带空格 → 退回「两个人」
+  assert.equal(personNames('小满', '小满'), '两个人');
+  assert.equal(personNames('一二三四五六', '阿澄'), '两个人');
+  assert.equal(personNames('小 满', '阿澄'), '两个人');
+});
+
 test('自动名不超过 5 字', () => {
   const all = ['小满', '青禾', '南风', '白露', '阿灯', '小岛', '北岸', '麦子'];
   for (let round = 0; round < 5; round += 1) {
     const n = pickName(all, round);
     assert.ok([...n].length <= 5, n);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 写日记上线前的几条硬规则
+// ---------------------------------------------------------------------------
+
+test('第 21 天：rev21 由上一版压出来，且每档拿到的是上一档正文', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '定型房', joinCode: null });
+  const a = await repo.createUser({ phone: '13800000081', passwordHash: 'x' });
+  const b = await repo.createUser({ phone: '13800000082', passwordHash: 'x' });
+  await repo.setUserRoom(a.id, room.id, 1, '小满');
+  await repo.setUserRoom(b.id, room.id, 2, '阿澄');
+  const day = await repo.ensureDay(room.id, '2026-01-01');
+  await repo.insertMessage({
+    roomId: room.id, dayId: day.id, seq: 1, senderId: a.id, kind: 'text', body: '江边风很大', clientId: 'c-21',
+  });
+
+  const calls = [];
+  const users = await repo.members(room.id);
+  const res = await syncDayCards(repo, {
+    day: { ...day, day: '2026-01-01' },
+    age: 21,
+    today: '2026-01-22',
+    users,
+    final: true,
+    write: async (args) => {
+      calls.push(args);
+      return {
+        text: args.rev >= 21 ? '1 月 1 日 · 「江边风很大」' : `rev${args.rev} 正文`,
+        status: 'ok',
+        source: 'llm',
+      };
+    },
+  });
+
+  const revs = [...new Set((await repo.cardsOf(day.id)).map((c) => c.rev))].sort((x, y) => x - y);
+  assert.deepEqual(revs, [1, 7, 14, 21], '第 21 天要出四档');
+  assert.equal(res.finalized, false);
+  // 两个人各一篇 21 版
+  const finalCards = (await repo.cardsOf(day.id)).filter((c) => c.rev === 21);
+  assert.equal(finalCards.length, 2);
+  assert.ok(finalCards.every((c) => c.text.startsWith('1 月 1 日 · ')));
+  // rev21 的输入是 rev14 的正文（不是原文）
+  const r21 = calls.filter((c) => c.rev === 21);
+  assert.equal(r21.length, 2);
+  assert.ok(r21.every((c) => c.previousText === 'rev14 正文'));
+  // 原文还没删（删原文是 purge 的事）
+  assert.equal((await repo.messagesOfDay(day.id)).length, 1);
+
+  // 已经定型：再扫一次不再动卡
+  const again = await syncDayCards(repo, {
+    day: { ...day, day: '2026-01-01' }, age: 22, today: '2026-01-23', users, final: true,
+    write: async () => { throw new Error('不该再写'); },
+  });
+  assert.equal(again.finalized, true);
+});
+
+test('每档存自己那一档的图：6 张的档写 photos，21 档不挂图', async () => {
+  const repo = createMemoryRepo();
+  const room = await repo.createRoom({ name: '图档房', joinCode: null });
+  const u = await repo.createUser({ phone: '13800000083', passwordHash: 'x' });
+  await repo.setUserRoom(u.id, room.id, 1, '小满');
+  const day = await repo.ensureDay(room.id, '2026-01-05');
+  for (let i = 1; i <= 4; i += 1) {
+    await repo.saveMedia({
+      id: `p${i}`, roomId: room.id, kind: 'image', contentType: 'image/png', ext: 'png', bytes: Buffer.from([i]),
+    });
+    await repo.insertMessage({
+      roomId: room.id, dayId: day.id, seq: i, senderId: u.id, kind: 'image', mediaId: `p${i}`, clientId: `c-p${i}`,
+    });
+  }
+  const users = await repo.members(room.id);
+  await syncDayCards(repo, {
+    day: { ...day, day: '2026-01-05' }, age: 21, today: '2026-01-26', users, final: true,
+    write: async (args) => ({ text: `rev${args.rev}`, status: 'ok', source: 'llm' }),
+  });
+  const cards = await repo.cardsOf(day.id);
+  const byRev = (rev) => cards.find((c) => c.rev === rev);
+  assert.equal(byRev(1).photos.length, 4, 'rev1 最多 6 张，这天只有 4 张');
+  assert.equal(byRev(7).photos.length, 3);
+  assert.equal(byRev(14).photos.length, 1);
+  assert.equal(byRev(21).photos.length, 0);
+  assert.deepEqual(byRev(7).photos.map((p) => p.order), [1, 2, 3]);
+  assert.ok(byRev(7).photos.every((p) => typeof p.mediaId === 'string'));
+});
+
+test('特别记忆：只看得到自己标的，删掉就没了', async () => {
+  const phone = '13800000084';
+  const reg = await call('POST', '/v1/auth/register', { phone, password: '12345678' });
+  assert.equal(reg.status, 201);
+  const mine = reg.body.token;
+  let r = await call('POST', '/v1/messages', { clientId: 'mark-c1', text: '这句要标一下' }, mine);
+  assert.equal(r.status, 201);
+  const msgId = r.body.message.id;
+  const state = await call('GET', '/v1/room/state', null, mine);
+  const today = state.body.today;
+
+  // 标一条
+  r = await call('POST', `/v1/days/${today}/marks`, { messageId: msgId }, mine);
+  assert.equal(r.status, 201);
+  const markId = r.body.mark.id;
+
+  // 只有自己的；消息 id 和文字快照都在
+  r = await call('GET', `/v1/days/${today}`, null, mine);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.marks.length, 1);
+  assert.equal(r.body.marks[0].messageId, msgId);
+  assert.equal(r.body.marks[0].text, '这句要标一下');
+
+  // 另一间房的人拿不到（同一台服务、不同房）
+  const other = await call('POST', '/v1/auth/register', { phone: '13800000085', password: '12345678' });
+  const otherToken = other.body.token;
+  r = await call('GET', `/v1/days/${today}/marks`, null, otherToken);
+  assert.equal(r.status, 404, '别人的房间没有这一天');
+
+  // 删掉就没了
+  r = await call('DELETE', `/v1/days/${today}/marks/${markId}`, null, mine);
+  assert.equal(r.status, 200);
+  r = await call('GET', `/v1/days/${today}/marks`, null, mine);
+  assert.equal(r.body.marks.length, 0);
+  // 删别人的不行
+  r = await call('DELETE', `/v1/days/${today}/marks/${markId}`, null, otherToken);
+  assert.equal(r.status, 404);
 });

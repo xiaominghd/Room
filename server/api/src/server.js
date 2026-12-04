@@ -1,6 +1,6 @@
 // HTTP 服务：零依赖，路由用一张表。
 // 只做骨架：注册 / 登录 / 进房 / 发消息 / 补拉 / 对齐 / 门 / 留 / 此刻。
-// 没做的：AI、推送、导出、看图取址、特别记忆（下一版补）。
+// 没做的：AI 推送、导出、特别记忆的 App 入口。
 import http from 'node:http';
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createMemoryRepo } from './store-memory.js';
@@ -849,17 +849,69 @@ async function main() {
     const cards = await repo.cardsOf(day.id);
     const moments = await repo.momentsOf(day.id);
     const kept = keeps.length > 0;
+    const marks = await repo.marksOf(day.id, user.id);
     // 留过 → 取最详细那版（rev=1）；没留 → 取最新一版
     const mine = cards.filter((c) => c.forUser === user.id);
-    const card = kept ? mine.find((c) => c.rev === 1) || mine[0] : mine.sort((a, b) => b.rev - a.rev)[0];
+    const card = kept ? mine.find((c) => c.rev === 1) || mine[0] : mine.slice().sort((a, b) => b.rev - a.rev)[0];
     return json(res, 200, {
       date, exists: true, age, kept,
       closed: day.anchorSeq != null,
       canKeep: D.canKeep(age) && !keeps.some((k) => k.userId === user.id),
       canUnkeep: D.canUnkeep(age) && keeps.some((k) => k.userId === user.id),
-      card: card ? { rev: card.rev, text: card.text } : null,
+      card: card ? { rev: card.rev, text: card.text, photos: card.photos || [], status: card.status || 'ok' } : null,
+      // 原文页的小点：只看得到自己标的
+      marks: marks.map((m) => ({ id: m.id, messageId: m.messageId, mediaId: m.mediaId, text: m.text })),
       moments, keeps: keeps.map((k) => k.userId),
     });
+  }));
+
+  // ---- 特别记忆：完全私人，只看得到自己的 ----
+  on('GET', '/v1/days/:date/marks', guard(async (req, res, { user, params }) => {
+    if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
+    if (!D.validDate(params.date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
+    const day = await repo.getDay(user.roomId, params.date);
+    if (!day) return fail(res, 404, 'no_day', '没有这一天');
+    const marks = await repo.marksOf(day.id, user.id);
+    return json(res, 200, { date: params.date, marks });
+  }));
+
+  on('POST', '/v1/days/:date/marks', guard(async (req, res, { user, params }) => {
+    if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
+    const b = await body(req);
+    const messageId = b && b.messageId != null ? Number(b.messageId) : null;
+    const text = b && b.text ? String(b.text).trim() : '';
+    if (!messageId && !text) return fail(res, 422, 'empty', '要么给 messageId，要么给 text');
+    if (text && D.len(text) > 500) return fail(res, 422, 'too_long', '最多 500 字');
+    if (text && D.hasControlChars(text)) return fail(res, 422, 'bad_chars', '有控制字符');
+    if (!D.validDate(params.date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
+    const day = await repo.getDay(user.roomId, params.date);
+    if (!day) return fail(res, 404, 'no_day', '没有这一天');
+    let msg = null;
+    if (messageId) {
+      const msgs = await repo.messagesOfDay(day.id);
+      msg = msgs.find((m) => String(m.id) === String(messageId)) || null;
+      if (!msg) return fail(res, 404, 'no_message', '没有这条消息');
+      if (msg.recalledAt) return fail(res, 409, 'recalled', '这条已经撤回了');
+    }
+    const snapshot = text || (msg ? String(msg.body || '').slice(0, 500) : '');
+    const row = await repo.putMark({
+      dayId: day.id,
+      userId: user.id,
+      messageId: messageId || null,
+      mediaId: msg ? msg.mediaId || null : null,
+      text: snapshot || null,
+    });
+    return json(res, 201, { ok: true, mark: { id: row.id } });
+  }));
+
+  on('DELETE', '/v1/days/:date/marks/:id', guard(async (req, res, { user, params }) => {
+    if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
+    if (!D.validDate(params.date)) return fail(res, 422, 'bad_date', '日期要 YYYY-MM-DD');
+    const day = await repo.getDay(user.roomId, params.date);
+    if (!day) return fail(res, 404, 'no_day', '没有这一天');
+    const ok = await repo.deleteMark(String(params.id), user.id);
+    if (!ok) return fail(res, 404, 'no_mark', '没有这条标记');
+    return json(res, 200, { ok: true });
   }));
 
   // 房间时间线：还没收走的消息 + 「留过 / 已收进相册」的日期行，按 seq 排
@@ -995,8 +1047,10 @@ async function main() {
   }
 
   // 每日卡 + 21 天清理：
-  //   每天扫一次，把 age>=1 的天补上 rev=1 / 7 / 14 的卡；到 21 天（没人留）就压成 rev=21 并删原文。
-  //   清理默认 dry-run，只看不删；真要执行得设 PURGE_ENABLED=1。补卡不删数据，dry-run 下照常补。
+  //   age>=1 的天补 1 / 7 / 14；到 21 天（没人留）先按人压出 rev=21，再删原文。
+  //   顺序不能反：原文删了，rev21 就只能是模板。
+  //   清理默认 dry-run：不删原文，也不写 rev21（写了等于把这一天提前定型）；
+  //   dry-run 时照样补 1/7/14，老数据才不会「一张卡都没有」。
   async function sweepDays() {
     try {
       const today = D.todayIn(TZ);
@@ -1006,36 +1060,47 @@ async function main() {
 
       const dry = [];
       const budget = { left: CARD_LLM_MAX_PER_RUN };
+      const strategy = String(process.env.CARD_STRATEGY || 'ladder').trim();
+      const who = (u) => (u && (u.username || String(u.id).slice(0, 6))) || '?';
       let added = 0;
       let upgraded = 0;
+
       for (const d of due) {
         const day = D.toYmd(d.day);
         const age = D.ageDays(day, today);
         const keeps = await repo.keepsOf(d.id);
         const kept = keeps.length > 0;
-
-        if (age >= 21 && !kept) {
-          if (!PURGE_ENABLED) {
-            dry.push(day);
-            continue;
-          }
-          const messages = await repo.messagesOfDay(d.id);
-          const r = await repo.purgeDay(d.id, finalCardText(day, messages));
-          if (r && r.purged) console.log(`[api] 已清理 ${day}`);
-          continue;
-        }
-
         const users = await repo.members(d.roomId);
+
+        if (age >= 21 && !kept && !PURGE_ENABLED) dry.push(day);
         if (!users.length) continue;
+
+        // 该不该在这一轮定型：只有真的要删原文时才写 rev21
+        const final = age >= 21 && !kept && PURGE_ENABLED;
         const res = await syncDayCards(repo, {
           day: { ...d, day },
           age,
           today,
           users,
-          write: (args) => writeCard({ ...args, budget }),
+          final,
+          write: (args) => {
+            const started = Date.now();
+            return writeCard({ ...args, budget }).then((r) => {
+              const len = [...(r.text || '')].length;
+              const codes = r.codes && r.codes.length ? ` codes=${r.codes.join('+')}` : '';
+              console.log(`[card] ${day} rev=${args.rev} user=${who(args.user)} strategy=${strategy} len=${len}/${r.L ?? '?'} status=${r.status} source=${r.source}${codes} ${Date.now() - started}ms`);
+              return r;
+            });
+          },
         });
         added += res.created.length;
         upgraded += res.upgraded.length;
+
+        if (final && !res.finalized) {
+          const messages = await repo.messagesOfDay(d.id);
+          const r = await repo.purgeDay(d.id, finalCardText(day, messages));
+          if (r && r.purged) console.log(`[api] 已清理 ${day}`);
+        }
       }
 
       if (added || upgraded) console.log(`[api] 每日卡：新增 ${added}，升级 ${upgraded}`);

@@ -338,12 +338,47 @@ export function createMemoryRepo() {
 
     // ---- 日记 ----
     async cardsOf(dayId) {
-      return db.cards.filter((c) => c.dayId === dayId);
+      return db.cards
+        .filter((c) => c.dayId === dayId)
+        .map((c) => ({ ...c, photos: Array.isArray(c.photos) ? c.photos : [] }));
     },
-    async putCard({ dayId, forUser, rev, text, status = 'ok' }) {
+    async putCard({ dayId, forUser, rev, text, photos = null, status = 'ok' }) {
       const old = db.cards.find((c) => c.dayId === dayId && c.forUser === forUser && c.rev === rev);
-      if (old) Object.assign(old, { text, status });
-      else db.cards.push({ dayId, forUser, rev, text, status });
+      if (old) {
+        old.text = text;
+        old.status = status;
+        if (Array.isArray(photos)) old.photos = photos;
+        else if (!Array.isArray(old.photos)) old.photos = [];
+      } else {
+        db.cards.push({ dayId, forUser, rev, text, photos: Array.isArray(photos) ? photos : [], status });
+      }
+    },
+
+    // ---- 特别记忆（只看得到自己的） ----
+    async marksOf(dayId, userId) {
+      return db.marks
+        .filter((m) => m.dayId === dayId && m.byUser === userId && !m.deletedAt)
+        .map((m) => ({
+          id: m.id,
+          messageId: m.sourceMessageId == null ? null : m.sourceMessageId,
+          mediaId: m.mediaId == null ? null : m.mediaId,
+          text: m.text == null ? null : m.text,
+          createdAt: m.createdAt,
+        }));
+    },
+    async putMark({ dayId, userId, messageId = null, mediaId = null, text = null }) {
+      const markId = id();
+      db.marks.push({
+        id: markId, dayId, byUser: userId, sourceMessageId: messageId, mediaId, text,
+        createdAt: Date.now(), deletedAt: null,
+      });
+      return { id: markId };
+    },
+    async deleteMark(markId, userId) {
+      const m = db.marks.find((x) => x.id === markId && x.byUser === userId);
+      if (!m) return false;
+      m.deletedAt = Date.now();
+      return true;
     },
 
     // ---- 此刻 ----

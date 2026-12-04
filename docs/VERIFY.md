@@ -205,7 +205,7 @@ from days d order by d.day;
 
 ```powershell
 node _design/smoke.js                      # 界面：116 项
-node server/api/test/api.test.js           # 接口：64 项
+node server/api/test/api.test.js           # 接口：73 项
 powershell -File server/scripts/verify-story.ps1   # 业务规则：22 项
 docker cp server/verify.sql room-db:/tmp/ && docker exec room-db psql -U room -d room -f /tmp/verify.sql   # 约束：11 条 + 2 条行为
 ```

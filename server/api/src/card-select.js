@@ -49,15 +49,17 @@ export function scoreMessage(message) {
 }
 
 /**
- * 内容量 C：文字字数 + 8×图 + 12×语音。
- * 只用于长度预算，不决定选哪句。
+ * 内容量 C：**选中的**文字字数 + 8×图 + 12×语音（CARD-STANDARD §5）。
+ * 用「选中的」而不是「全部的」：否则一整屏「哈哈哈」会把目标长度抬高，
+ * 模型只能凑字。用于长度预算，不决定选哪句。
  */
 export function contentUnits(messages) {
+  const list = Array.isArray(messages) ? messages : [];
   let units = 0;
-  for (const m of Array.isArray(messages) ? messages : []) {
+  for (const m of selectForCard(list, null, 3000)) units += String(m.body || '').trim().length;
+  for (const m of list) {
     if (!m || m.recalledAt) continue;
-    if (m.kind === 'text') units += String(m.body || '').trim().length;
-    else if (m.kind === 'image') units += 8;
+    if (m.kind === 'image') units += 8;
     else if (m.kind === 'voice') units += 12;
   }
   return units;
@@ -82,6 +84,12 @@ export function selectForCard(messages, userId, maxChars = 800) {
     if (picked.some((p) => similarity(p.body, text) >= 0.55)) continue;
     picked.push(m);
     used += text.length;
+  }
+  // 一天只有「晚安」这种话时不能返回空：那也是一天的内容（标准：一句晚安也能是一张卡）。
+  // 兜底只放一句，且仍然受预算约束。
+  if (!picked.length) {
+    const fallback = texts.find((m) => String(m.body).trim().length <= maxChars);
+    if (fallback) picked.push(fallback);
   }
   return picked.sort((a, b) => Number(a.seq) - Number(b.seq));
 }

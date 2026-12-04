@@ -1,26 +1,35 @@
-// 卡文写作器：文字在上，照片在下；正文不提图，图只作参考。
+// 卡文写作器 v3：事实层 → 写卡 → 写后校验 → 逐级压缩。
 //
-// 四档：
+// 四档（长度是「正文」的字数，rev21 的日期前缀不算在内）：
 //   rev1  一天：主场景 + 1–2 个次场景 + 具体细节
 //   rev7  一段：一个场景 + 一个细节
 //   rev14 一帧：人 + 地点 + 动作 + 一样看得见的东西
-//   rev21 一行：日期 + 一个事实 + 一点温度
+//   rev21 一行：日期 + 一个事实 + 一点温度（≤45 字，含日期前缀）
 //
-// 称呼：rev1/rev7 可以用昵称（第一次「小满和阿澄」，之后「两个人」）；
-//       rev14/rev21 省略名字。
-// 长度：按当天内容量 C 动态给目标，上限硬、下限软，不凑字。
-// 图：模型可以看图补充细节，但正文不许出现「图/照片/拍/画面里」。
+// 策略（CARD_STRATEGY）：
+//   ladder（默认）：rev1 从事实 JSON 写（没有事实就用原文），rev>1 压上一版
+//   direct        ：每一档都从原文写（老行为，只用于对照）
+// CARD_EXTRACT=0 可以关掉事实层，只保留压缩链。
+//
+// 所有质量规则都过 validateCard，不再是「只写在 prompt 里」。
 
-import { buildCardText } from './cards.js';
-import { selectForCard, contentUnits } from './card-select.js';
+import { buildCardText, dateLabel, cardLengths, lengthFor, rangeFor } from './cards.js';
+import { selectForCard, bigrams } from './card-select.js';
+import { factsToText } from './card-facts.js';
 import { chat, isLlmConfigured, llmConfig, LlmError } from './llm.js';
+
+// 长度公式住在 cards.js（纯规则），这里转出去给调度和评测用
+export { cardLengths, lengthFor, rangeFor };
 
 const SYSTEM = [
   '你在为两个人写「那一天」的卡。第三人称，像事后回看，不像当场直播。',
   '只写消息和图片里能确认的事；不编造、不解释原因、不替任何人下心情结论、不写心理活动、不写道理。',
-  '可以补生活里显然的下一步动作（面煮好了 → 吃面），但不补新的事件、地点、人物、情绪、因果或结局。',
-  '正文用「两个人」或昵称；不出现「我 / 我们 / 你」（引用原话除外）。',
-  '正文不要提图：不写「图」「照片」「拍」「画面里」；图片只作参考。',
+  '材料里没有的动作、道具、动作对象，一律不要写：不写「收好手机」「屏幕亮着」「饭在桌上」这种自己补出来的画面。',
+  '只有当一个动作的对象已经在材料里出现、且下一步是同一个动作的完成，才可以补（面煮好了 → 吃面）；不补新事件、地点、人物、物品、时间、情绪、因果、结局。',
+  '不写因果：不出现「因为 / 所以 / 于是 / 结果」。',
+  '正文用「两个人」或昵称；不出现「我 / 我们 / 你 / 咱」（引用原话除外）。',
+  '正文不要提图：不写「图 / 照片 / 画面 / 镜头 / 拍」；图片只用来判断地点、天气、物件。',
+  '不读图片里的文字，不猜谁拍的，不补图里没有的地点。',
   '不写评价词（幸福 / 美好 / 难忘 / 治愈 / 温暖 / 珍贵），不用比喻，不用感叹号，不写标题，不分点。',
   '只输出卡片正文。',
 ].join('');
@@ -32,36 +41,20 @@ const RULES = {
   21: '只写一行：日期 + 一个具体事实 + 一点温度；没有温度就只写事实。',
 };
 
+const IMAGE_WORDS = ['图片', '照片', '相册', '截图', '画面', '镜头', '拍照', '拍摄', '拍了', '图里', '图中', '影像'];
+const EVAL_WORDS = ['幸福', '美好', '难忘', '治愈', '温暖', '珍贵'];
+const CAUSAL_WORDS = ['因为', '所以', '于是', '结果'];
+
+/** 不算「硬违规」的码：记日志、进指标，但不打回重写 */
+const SOFT_CODES = new Set(['short', 'unsupported_number']);
+
+const DATE_RE = /^\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*[·・.、,，:：\-—]?\s*/;
+
 function ruleFor(rev) {
   if (rev >= 21) return RULES[21];
   if (rev >= 14) return RULES[14];
   if (rev >= 7) return RULES[7];
   return RULES[1];
-}
-
-function clamp(n, min, max) {
-  return Math.min(max, Math.max(min, n));
-}
-
-/** 当天四个目标长度 */
-export function cardLengths(messages) {
-  const C = contentUnits(messages);
-  const L1 = clamp(Math.round(0.45 * C), 16, 320);
-  const L7 = clamp(Math.round(0.6 * L1), 14, 180);
-  const L14 = clamp(Math.round(0.55 * L7), 10, 90);
-  const L21 = clamp(Math.round(0.4 * L14), 8, 45);
-  return { C, L1, L7, L14, L21 };
-}
-
-export function lengthFor(rev, lengths) {
-  if (rev >= 21) return lengths.L21;
-  if (rev >= 14) return lengths.L14;
-  if (rev >= 7) return lengths.L7;
-  return lengths.L1;
-}
-
-function rangeFor(L) {
-  return { min: Math.max(6, Math.round(L * 0.7)), max: Math.round(L * 1.2) };
 }
 
 /** 昵称：1–5 字；两个都在且不同才用「A和B」，否则「两个人」 */
@@ -70,8 +63,249 @@ export function personNames(userName = '', partnerName = '') {
   const a = String(userName || '').trim();
   const b = String(partnerName || '').trim();
   if (ok(a) && ok(b) && a !== b) return `${a}和${b}`;
-  if (ok(a)) return a;
   return '两个人';
+}
+
+/** 两个名字（给校验器用）：只有都有效且不同才算「能用昵称」 */
+export function nameList(userName = '', partnerName = '') {
+  const ok = (s) => s && [...s].length <= 5 && !/\s/.test(s);
+  const a = String(userName || '').trim();
+  const b = String(partnerName || '').trim();
+  return ok(a) && ok(b) && a !== b ? [a, b] : [];
+}
+
+/** 按档位决定怎么用名字 */
+export function nameRule(rev, names = '') {
+  if (rev >= 14) return '不出现任何名字（含昵称），主语用「两个人」或省略。';
+  if (names && names !== '两个人') {
+    return `昵称最多出现两次：第一次写「${names}」，之后一律用「两个人」。`;
+  }
+  return '主语用「两个人」或省略，不要写名字。';
+}
+
+/** 超长按句子截断；截断结果一定 ≤ max（不会因为补「…」而超） */
+export function trimToLength(t, max) {
+  const s = String(t || '');
+  if (!max || s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const at = Math.max(
+    cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('；')
+  );
+  if (at >= max * 0.4) return cut.slice(0, at + 1);
+  const comma = Math.max(cut.lastIndexOf('，'), cut.lastIndexOf('、'));
+  if (comma >= max * 0.3) return cut.slice(0, comma + 1);
+  const head = cut.slice(0, Math.max(1, max - 1)).replace(/[，、；,:：\s]+$/, '');
+  return `${head}…`;
+}
+
+/** 去掉代码围栏、包裹引号，压成一段；超长按句子截断 */
+export function cleanCardText(raw, rev = 1, maxChars = null) {
+  let t = String(raw || '');
+  t = t.replace(/^```[a-zA-Z]*\s*/i, '').replace(/```\s*$/i, '').trim();
+  // 只在「整句被引号包起来」时剥掉引号；rev21 的「日期 · 「一句」」不能被吃掉右引号
+  const openQuote = /^[「“"'‘]/.test(t);
+  const closeQuote = /[」”"'’]$/.test(t);
+  if (openQuote) t = t.replace(/^[「“"'‘]+/, '');
+  if (openQuote && closeQuote) t = t.replace(/[」”"'’]+$/, '');
+  t = t.trim();
+  t = t.replace(/\s*\n+\s*/g, ' ').replace(/[ \t]+/g, ' ').trim();
+
+  const HARD = { 1: 400, 7: 200, 14: 90, 21: 60 };
+  const max = maxChars || HARD[rev] || 400;
+  return trimToLength(t, max).slice(0, 1200);
+}
+
+/** 截断可能裁掉右引号：补回来，别留一个开口的「 */
+function balanceQuotes(t) {
+  const s = String(t || '');
+  const open = (s.match(/「/g) || []).length;
+  const close = (s.match(/」/g) || []).length;
+  return open === close + 1 ? `${s}」` : s;
+}
+
+/** 「11 月 20 日 · 正文」→ { has, dayNum, expected, rest } */
+export function splitDatePrefix(text, day = '') {
+  const m = DATE_RE.exec(String(text || ''));
+  const [, , dayStr] = String(day || '').split('-');
+  if (!m) return { has: false, dayNum: null, expected: dayStr ? Number(dayStr) : null, rest: String(text || '').trim() };
+  const rest = String(text || '').slice(m[0].length).replace(/^[。，,、；;：:·・\s]+/, '').trim();
+  return {
+    has: true,
+    dayNum: Number(m[2]),
+    expected: dayStr ? Number(dayStr) : null,
+    rest,
+  };
+}
+
+/**
+ * 正文（长度按正文算）：日期前缀是标签，不算进「写了多少字」。
+ * 这样 rev14 的 10 字目标就不会被「11 月 20 日」吃掉。
+ */
+export function proseOf(rev, text, day = '') {
+  const t = String(text || '').trim();
+  const sp = splitDatePrefix(t, day);
+  return sp.has ? sp.rest : t;
+}
+
+function ensureEnd(s) {
+  let t = String(s || '').replace(/[，、；：,;:\s]+$/, '');
+  if (t && !/[。！？…]$/.test(t)) t += '。';
+  return t;
+}
+
+/** 清洗 + 补齐 rev21 日期前缀 + 按档位压到上限 */
+export function normalizeCardText(raw, rev, day, L) {
+  const t = cleanCardText(raw, rev, null);
+  if (!t) return '';
+  if (rev >= 21) {
+    const sp = splitDatePrefix(t, day);
+    const maxBody = Math.max(8, Math.min(30, Math.round(L * 1.35)));
+    const body = ensureEnd(trimToLength(sp.rest, maxBody));
+    return body ? `${dateLabel(day)} · ${body}` : '';
+  }
+  const max = Math.max(rev >= 14 ? 16 : 20, Math.round(L * 1.35));
+  return ensureEnd(trimToLength(t, max));
+}
+
+/**
+ * 写后校验。硬违规要重写，软码只记日志。
+ * @returns {{ok:boolean, codes:string[], hard:string[]}}
+ */
+export function validateCard(text, { rev = 1, L = 60, day = '', names = [], evidence = '' } = {}) {
+  const t = String(text || '').trim();
+  if (!t) return { ok: false, codes: ['empty'], hard: ['empty'] };
+  const codes = [];
+  const prose = proseOf(rev, t, day);
+  if (!prose) codes.push('empty_body');
+
+  // 引用里的原话不算口吻违规
+  const bare = prose.replace(/「[^」]*」/g, '').replace(/“[^”]*”/g, '');
+  if (/我|你|咱/.test(bare)) codes.push('first_person');
+  for (const w of IMAGE_WORDS) if (prose.includes(w)) { codes.push('image_word'); break; }
+  for (const w of EVAL_WORDS) if (prose.includes(w)) { codes.push('evaluation'); break; }
+  for (const w of CAUSAL_WORDS) if (prose.includes(w)) { codes.push('causal'); break; }
+  if (/[!！]/.test(prose)) codes.push('exclamation');
+  if ((prose.match(/「/g) || []).length > 1) codes.push('too_many_quotes');
+  if (/[0-9０-９]+\s*条/.test(prose)) codes.push('count_phrase');
+
+  if (Array.isArray(names) && rev >= 14) {
+    for (const n of names) if (n && prose.includes(n)) { codes.push('nickname'); break; }
+  }
+
+  if (rev >= 21) {
+    if (t.length > 45) codes.push('too_long');
+    const sp = splitDatePrefix(t, day);
+    if (!sp.has) codes.push('no_date');
+    else if (sp.expected != null && sp.dayNum !== sp.expected) codes.push('wrong_date');
+  }
+
+  const maxProse = Math.max(10, Math.round(L * 1.35));
+  if (prose.length > maxProse) codes.push('too_long');
+  if (prose.length < Math.max(4, Math.round(L * 0.5))) codes.push('short');
+
+  // 证据回查：只查两位以上的数字，宁漏不误伤（地名/物件在 eval 里查）
+  if (evidence) {
+    const body = prose.replace(DATE_RE, '');
+    const nums = body.match(/[0-9]{2,}/g) || [];
+    for (const n of nums) {
+      if (!String(evidence).includes(n)) { codes.push('unsupported_number'); break; }
+    }
+  }
+
+  const uniq = [...new Set(codes)];
+  const hard = uniq.filter((c) => !SOFT_CODES.has(c));
+  return { ok: hard.length === 0, codes: uniq, hard };
+}
+
+function speaker(m, user, userName, partnerName) {
+  if (m.senderId === (user && user.id)) return userName || '其中一个人';
+  return partnerName || '另一个人';
+}
+
+const COMMON_TAIL = [
+  '最多一句引用，用「」；没有就不写。',
+  '情绪只写明确说出来的；氛围只写能感知的。',
+  '图片只用来判断地点、天气、物件；正文不要写「图 / 照片 / 画面 / 镜头 / 拍」，不读图里的文字，不猜谁拍的。',
+  '不补消息里没有的物件、地名、动作（生活常识的下一步除外）。',
+  '不写因果（因为 / 所以 / 于是 / 结果），不写评价词，不升华。',
+  '宁短勿长：写不满目标就短，不要凑字。',
+];
+
+/** 从原文写（direct 模式；也是没有事实时的回退） */
+export function buildCardPrompt({ day, rev, messages, user, images = [], lengths, userName = '', partnerName = '' }) {
+  const max = llmConfig().maxInputChars;
+  const picked = selectForCard(messages, user && user.id, max);
+  const lines = picked.map((m) => `${speaker(m, user, userName, partnerName)}：${String(m.body).trim()}`);
+  const hasText = lines.length > 0;
+  const hasImages = Array.isArray(images) && images.length > 0;
+  const L = lengthFor(rev, lengths || cardLengths(messages));
+  const r = rangeFor(L);
+  const names = personNames(userName, partnerName);
+
+  const userPrompt = [
+    `日期：${day}`,
+    `目标：最多 ${r.max} 字（大约 ${L} 字，宁短勿长）`,
+    nameRule(rev, names),
+    `要求：${ruleFor(rev)}`,
+    ...COMMON_TAIL,
+    rev >= 21 ? `第一句必须是「${dateLabel(day)} · 」开头，整行不超过 45 字。` : '',
+    '消息（按时间）：',
+    lines.join('\n') || (hasImages
+      ? '（这一天没有文字，只有图片。只写画面里看得见的物件、颜色、动作，像在讲那个场景，不要写「画面里」。）'
+      : '（这一天没有文字）'),
+  ].filter(Boolean).join('\n');
+
+  return {
+    system: SYSTEM,
+    user: hasImages ? [{ type: 'text', text: userPrompt }, ...images] : userPrompt,
+  };
+}
+
+/** 从事实 JSON 写 rev1：不再看图，只按事实写 */
+export function buildFromFactsPrompt({ day, rev, facts, lengths, userName = '', partnerName = '' }) {
+  const L = lengthFor(rev, lengths || { L1: 60, L7: 36, L14: 20, L21: 10 });
+  const r = rangeFor(L);
+  const names = personNames(userName, partnerName);
+  const user = [
+    `日期：${day}`,
+    `目标：最多 ${r.max} 字（大约 ${L} 字，宁短勿长）`,
+    nameRule(rev, names),
+    `要求：${ruleFor(rev)}`,
+    '只能用下面的事实，不能新增；uncertain 里的一律不写；图片只写 images 里的 scene。',
+    '最多一句引用，用「」，只能来自 quotes。',
+    '情绪只能来自 emotions，氛围只能来自 atmosphere。',
+    '图片只作参考：不写「图 / 照片 / 画面 / 镜头 / 拍」，不读图里的文字。',
+    '不写因果（因为 / 所以 / 于是 / 结果），不写评价词，不升华；平淡就写平淡。',
+    '事实 JSON：',
+    factsToText(facts, 1200),
+    '只输出卡片正文。',
+  ].join('\n');
+  return { system: SYSTEM, user };
+}
+
+/** 从上一版压：只给上一版，防止每档重新总结导致漂移 */
+export function buildCompressPrompt({ day, rev, previousText, lengths, userName = '', partnerName = '' }) {
+  const L = lengthFor(rev, lengths || { L1: 60, L7: 36, L14: 20, L21: 10 });
+  const r = rangeFor(L);
+  const names = personNames(userName, partnerName);
+  const prevLen = [...String(previousText || '').trim()].length;
+
+  return {
+    system: SYSTEM,
+    user: [
+      `日期：${day}`,
+      `上一版（第 ${previousRev(rev)} 天，${prevLen} 字）：`,
+      String(previousText || '').trim(),
+      `目标：最多 ${r.max} 字（大约 ${L} 字），必须比上一版的 ${prevLen} 字更短。`,
+      `要求：${ruleFor(rev)}`,
+      nameRule(rev, names),
+      '只做减法：不新增上一版没有的事实、不换事件、不换说法、不升华。',
+      '不补因果/转折：不写因为、所以、但是、其实、后来、终于。',
+      '正文不要提图、照片、拍、画面。',
+      rev >= 21 ? `整行以「${dateLabel(day)} · 」开头，不超过 45 字，不提图。` : '',
+      '只输出正文。',
+    ].filter(Boolean).join('\n'),
+  };
 }
 
 /** 上一档是哪一版（direct 时不用） */
@@ -82,144 +316,189 @@ export function previousRev(rev) {
   return null;
 }
 
-/** 去掉代码围栏、包裹引号，压成一段；超长按句子截断 */
-export function cleanCardText(raw, rev = 1, maxChars = null) {
-  let t = String(raw || '');
-  t = t.replace(/^```[a-zA-Z]*\s*/i, '').replace(/```\s*$/i, '').trim();
-  t = t.replace(/^[「“"'‘]+/, '').replace(/[」”"'’]+$/, '').trim();
-  t = t.replace(/\s*\n+\s*/g, ' ').replace(/[ \t]+/g, ' ').trim();
-
-  const HARD = { 1: 400, 7: 200, 14: 90, 21: 60 };
-  const max = maxChars || HARD[rev] || 400;
-  if (t.length > max) {
-    const cut = t.slice(0, max);
-    const at = Math.max(
-      cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('；')
-    );
-    if (at >= max * 0.4) {
-      t = cut.slice(0, at + 1);
-    } else {
-      const comma = Math.max(cut.lastIndexOf('，'), cut.lastIndexOf('、'));
-      t = comma >= max * 0.5 ? cut.slice(0, comma + 1) : `${cut.replace(/[，、；,:：\s]+$/, '')}…`;
-    }
-  }
-  return t.slice(0, 1200);
+/**
+ * 压出来的正文有多少能在上一版里找到（按字符二元组算）。
+ * 压缩是「做减法」，所以正常结果应该大部分是上一版原字；
+ * 掉到 0.5 以下基本就是模型在重写/补画面。
+ */
+export function containment(outText, prevText) {
+  const A = bigrams(outText);
+  const B = bigrams(prevText);
+  if (!A.size || !B.size) return 0;
+  let hit = 0;
+  for (const g of A) if (B.has(g)) hit += 1;
+  return hit / A.size;
 }
 
-function speaker(m, user, userName, partnerName) {
-  if (m.senderId === user.id) return userName || '其中一个人';
-  return partnerName || '另一个人';
+const CODE_TEXT = {
+  empty: '正文是空的',
+  empty_body: '只有日期，没有正文',
+  first_person: '出现了「我 / 我们 / 你 / 咱」',
+  image_word: '写了图片相关的词（图 / 照片 / 画面 / 镜头 / 拍）',
+  evaluation: '写了评价词（幸福 / 美好 / 难忘 / 治愈 / 温暖 / 珍贵）',
+  causal: '写了因果（因为 / 所以 / 于是 / 结果）',
+  exclamation: '用了感叹号',
+  too_many_quotes: '引用超过一处',
+  count_phrase: '用了「N 条」这种计数',
+  nickname: '这一档不该出现名字',
+  no_date: 'rev21 没有以日期开头',
+  wrong_date: '日期和这一天不一致',
+  too_long: '比这一档的上限长',
+  drift: '不是在压上一版，是在重写',
+};
+
+export function explainCodes(codes) {
+  return (codes || []).filter((c) => CODE_TEXT[c]).map((c) => CODE_TEXT[c]).join('；') || '不符合写法要求';
 }
 
-/** 从原文写 rev1：文字在上，图只作参考 */
-export function buildCardPrompt({ day, rev, messages, user, images = [], lengths, userName = '', partnerName = '' }) {
-  const max = llmConfig().maxInputChars;
-  const picked = selectForCard(messages, user.id, max);
-  const lines = picked.map((m) => `${speaker(m, user, userName, partnerName)}：${String(m.body).trim()}`);
-  const body = lines.join('\n');
-  const hasImages = Array.isArray(images) && images.length > 0;
-  const L = lengthFor(rev, lengths || cardLengths(messages));
+function buildFixPrompt({ day, rev, L, lastText, codes }) {
   const r = rangeFor(L);
-  const names = personNames(userName, partnerName);
-
-  const userPrompt = [
-    `日期：${day}`,
-    `目标：约 ${L} 字（${r.min}–${r.max}，不足就短，不要凑）`,
-    `称呼：${names}（第一次用昵称，之后用「两个人」；没有昵称就用「两个人」）`,
-    `要求：${ruleFor(rev)}`,
-    '最多一句引用，用「」；没有就不写。',
-    '情绪只写明确说出来的；氛围只写能感知的。',
-    '图片只作参考，正文不要提图、照片、拍。',
-    '平淡就写平淡，不总结、不评价。',
-    '消息（按时间）：',
-    body || (hasImages ? '（这一天没有文字，只有图片）' : '（这一天没有文字）'),
-  ].join('\n');
-
-  return {
-    system: SYSTEM,
-    user: hasImages ? [{ type: 'text', text: userPrompt }, ...images] : userPrompt,
-  };
-}
-
-/** 从上一版压：只给上一版，防止每档重新总结导致漂移 */
-export function buildCompressPrompt({ day, rev, previousText, lengths, userName = '', partnerName = '' }) {
-  const L = lengthFor(rev, lengths || { L1: 60, L7: 36, L14: 20, L21: 10 });
-  const r = rangeFor(L);
-  const names = personNames(userName, partnerName);
-  const nameRule = rev >= 14
-    ? '不要用昵称，用「两个人」或省略主语。'
-    : `可以保留一次昵称（${names}），之后用「两个人」。`;
-
   return {
     system: SYSTEM,
     user: [
       `日期：${day}`,
-      `上一版（第 ${previousRev(rev)} 天）：`,
-      String(previousText || '').trim(),
-      `目标：约 ${L} 字（${r.min}–${r.max}，必须少于上一版；不足就短，不要凑）`,
-      `要求：${ruleFor(rev)}`,
-      nameRule,
-      '只做减法：不新增上一版没有的事实、不换事件、不换同义词、不升华。',
-      '不补因果/转折：不写因为、所以、但是、其实、后来、终于。',
-      '正文不要提图、照片、拍。',
+      '上一稿：',
+      String(lastText || '').trim(),
+      `问题：${explainCodes(codes)}。`,
+      `请只改这些问题，重写一版；仍然是第三人称回顾，最多 ${r.max} 字，不新增事实。`,
+      rev >= 21 ? `整行以「${dateLabel(day)} · 」开头，不超过 45 字。` : '',
       '只输出正文。',
-    ].join('\n'),
+    ].filter(Boolean).join('\n'),
+  };
+}
+
+function maxTokensFor(rev, hasImages) {
+  if (rev >= 21) return 120;
+  if (rev >= 14) return 200;
+  return hasImages ? 700 : 500;
+}
+
+/** 压跑偏了：把上一版原样摆出来，只许删字 */
+function buildDriftPrompt({ day, rev, L, previousText }) {
+  const r = rangeFor(L);
+  return {
+    system: SYSTEM,
+    user: [
+      `日期：${day}`,
+      '上一版（这一次只能在这几句里删字，不许换词、不许补画面）：',
+      String(previousText || '').trim(),
+      `目标：删到最多 ${r.max} 字（大约 ${L} 字），保留其中最重要的一个画面或一个事实。`,
+      '宁可短、宁可只剩半句，也不要写上一版没有的东西。',
+      rev >= 21 ? `整行以「${dateLabel(day)} · 」开头，不超过 45 字。` : '',
+      '只输出正文。',
+    ].filter(Boolean).join('\n'),
   };
 }
 
 /**
- * 写一张卡。返回 { text, status: 'ok'|'degraded', source }。
- * images：当天图片块（只有 rev=1 直写时用）。
- * previousText：ladder 模式下上一档的正文。
- * budget：{ left }，跨多次调用共享。
+ * 写一张卡。返回 { text, status: 'ok'|'degraded', source, codes, L }。
+ * images：当天图片块（rev=1 且没有事实时用；有事实时只给抽取用）。
+ * previousText / previousStatus：ladder 模式下上一档的正文与状态。
+ * facts：抽取结果 { ok, facts }；ok 为真时 rev1 从事实写。
+ * budget：{ left }，跨多次调用共享；每调一次模型扣 1。
  */
 export async function writeCard({
-  day, rev, messages, user, previousText = null, images = [], budget = null,
-  userName = '', partnerName = '', deps = {},
+  day, rev, messages, user, previousText = null, previousStatus = 'ok', images = [],
+  budget = null, userName = '', partnerName = '', facts = null, strategy = null, deps = {},
 }) {
   const lengths = cardLengths(messages);
   const L = lengthFor(rev, lengths);
-  const deterministic = buildCardText({ day, messages, rev });
-  const fact = buildCardText({ day, messages, rev: 21 });
+  const fallback = buildCardText({ day, messages, rev });
   const hasText = (Array.isArray(messages) ? messages : []).some(
-    (m) => m && !m.recalledAt && m.kind === 'text' && m.body && String(m.body).trim()
+    (m) => m && !m.recalledAt && m.kind === 'text' && String(m.body || '').trim()
   );
   const hasImages = Array.isArray(images) && images.length > 0;
-  const strategy = deps.strategy || process.env.CARD_STRATEGY || 'direct';
-  const useLadder = strategy === 'ladder' && rev > 1 && String(previousText || '').trim();
+  const strat = String(strategy || deps.strategy || process.env.CARD_STRATEGY || 'ladder').trim();
+  const prevText = String(previousText || '').trim();
+  const useLadder = strat !== 'direct' && rev > 1 && prevText && previousStatus !== 'degraded';
+  const useFacts = rev <= 1 && facts && facts.ok;
 
   if (!isLlmConfigured()) {
-    return { text: deterministic, status: 'ok', source: 'deterministic' };
+    return { text: fallback, status: 'degraded', source: 'deterministic', codes: ['no_llm'], L };
   }
   if (!hasText && !hasImages && !useLadder) {
-    return { text: deterministic, status: 'ok', source: 'deterministic' };
+    return { text: fallback, status: 'ok', source: 'deterministic', codes: [], L };
+  }
+  // 上一版本来就没有内容（只有图 / 语音 / 空一天）：压缩只会让模型编画面，直接沿用
+  if (useLadder && /没有留下话/.test(proseOf(rev, prevText, day))) {
+    if (rev >= 21) return { text: fallback, status: 'ok', source: 'deterministic', codes: ['empty_prev'], L };
+    return { text: prevText, status: 'ok', source: 'reuse', codes: ['empty_prev'], L };
   }
   if (budget && budget.left <= 0) {
-    return { text: fact, status: 'degraded', source: 'budget' };
+    return { text: fallback, status: 'degraded', source: 'budget', codes: ['budget'], L };
   }
 
-  if (budget) budget.left -= 1;
+  const call = deps.chat || chat;
+  const charge = () => {
+    if (!budget) return true;
+    if (budget.left <= 0) return false;
+    budget.left -= 1;
+    return true;
+  };
+  const evidence = [
+    ...(Array.isArray(messages) ? messages : []).map((m) => String((m && m.body) || '')),
+    useFacts ? factsToText(facts.facts, 1200) : '',
+  ].join('\n');
+  const names = nameList(userName, partnerName);
 
   try {
     const prompt = useLadder
-      ? buildCompressPrompt({ day, rev, previousText, lengths, userName, partnerName })
-      : buildCardPrompt({ day, rev, messages, user, images, lengths, userName, partnerName });
-    const raw = await (deps.chat || chat)({
-      system: prompt.system,
-      user: prompt.user,
-      maxTokens: rev >= 21 ? 160 : rev >= 14 ? 200 : hasImages ? 700 : 500,
-    });
-    const base = rev >= 14 ? Math.round(L * 1.6) : Math.round(L * 1.8);
-    const maxChars = rev >= 21 ? Math.max(45, L + 12) : Math.max(rev >= 14 ? 40 : 60, base);
-    const text = cleanCardText(raw, rev, maxChars);
-    if (!text) throw new LlmError('empty', '模型没有返回内容');
-    return { text, status: 'ok', source: useLadder ? 'llm-ladder' : 'llm' };
+      ? buildCompressPrompt({ day, rev, previousText: prevText, lengths, userName, partnerName })
+      : useFacts
+        ? buildFromFactsPrompt({ day, rev, facts: facts.facts, lengths, userName, partnerName })
+        : buildCardPrompt({ day, rev, messages, user, images, lengths, userName, partnerName });
+
+    if (!charge()) {
+      return { text: fallback, status: 'degraded', source: 'budget', codes: ['budget'], L };
+    }
+    let raw = await call({ system: prompt.system, user: prompt.user, maxTokens: maxTokensFor(rev, hasImages) });
+    let text = normalizeCardText(raw, rev, day, L);
+    let check = validateCard(text, { rev, L, day, names, evidence });
+
+    if (!check.ok) {
+      // 只重写一次；再不合规就落降级，不无限重试
+      if (!charge()) {
+        return { text: fallback, status: 'degraded', source: 'invalid', codes: check.codes, L };
+      }
+      const fix = buildFixPrompt({ day, rev, L, lastText: text, codes: check.hard });
+      raw = await call({ system: fix.system, user: fix.user, maxTokens: maxTokensFor(rev, hasImages) });
+      text = normalizeCardText(raw, rev, day, L);
+      check = validateCard(text, { rev, L, day, names, evidence });
+      if (!check.ok) {
+        return { text: fallback, status: 'degraded', source: 'invalid', codes: check.codes, L };
+      }
+    }
+
+    // 压缩必须真的更短：模型不听话时按句子裁到比上一版短（只裁不加，不算编造）
+    if (useLadder) {
+      const prevLen = [...prevText].length;
+      const curProse = proseOf(rev, text, day);
+      if (prevLen > 8 && curProse.length >= prevLen) {
+        const body = ensureEnd(balanceQuotes(trimToLength(curProse, Math.max(6, prevLen - 1))));
+        text = rev >= 21 ? `${dateLabel(day)} · ${body}` : body;
+        check = validateCard(text, { rev, L, day, names, evidence });
+        check.codes = [...new Set([...check.codes, 'trimmed'])];
+        if (!check.ok) {
+          return { text: fallback, status: 'degraded', source: 'invalid', codes: check.codes, L };
+        }
+      }
+    }
+
+    return {
+      text,
+      status: 'ok',
+      source: useLadder ? 'llm-ladder' : useFacts ? 'llm-facts' : 'llm',
+      codes: check.codes,
+      L,
+    };
   } catch (e) {
     return {
-      text: fact,
+      text: fallback,
       status: 'degraded',
       source: 'fallback',
       error: e && (e.code || e.message),
+      codes: ['error'],
+      L,
     };
   }
 }

@@ -37,12 +37,21 @@ services:
       ACCOUNT_DELETE_SECONDS: ${ACCOUNT_DELETE_SECONDS:-604800}
       # 图片 / 语音落本地盘（media 表只存文件名）
       MEDIA_DIR: /app/data/media
-      # 每日卡的大模型（OpenAI 兼容）；不填 key 就退回确定性摘要
+      # 每日卡的大模型（OpenAI 兼容）；不填 key 就退回确定性兜底
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-20000}
+      LLM_MAX_INPUT_CHARS: ${LLM_MAX_INPUT_CHARS:-3000}
+      # deepseek-flash 默认开思考模式，会把正文挤掉；默认关掉
+      LLM_THINKING: ${LLM_THINKING:-disabled}
       CARD_LLM_MAX_PER_RUN: ${CARD_LLM_MAX_PER_RUN:-30}
+      # 写作策略：ladder（压上一版，默认）/ direct（每档重看原文）
+      CARD_STRATEGY: ${CARD_STRATEGY:-ladder}
+      # 事实层（两段抽取）：0 = 关掉，只保留压缩链
+      CARD_EXTRACT: ${CARD_EXTRACT:-1}
+      # 21 天清理：不设 = dry-run（只打日志、不删原文、不写 rev21）
+      PURGE_ENABLED: ${PURGE_ENABLED:-}
       # 每日卡带图：每天最多几张、单张/总量上限（控制请求体和成本）
       CARD_MAX_IMAGES: ${CARD_MAX_IMAGES:-6}
       CARD_IMAGE_MAX_BYTES: ${CARD_IMAGE_MAX_BYTES:-8388608}

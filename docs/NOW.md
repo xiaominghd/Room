@@ -41,15 +41,17 @@
 |---|---|
 | 数据库 | 11 张表、13 个索引、4 个函数，`schema.sql` |
 | 种子/自检 | `seed.sql`（两篇日记）、`verify.sql`（11 条约束必须报错 + 2 条 `purge_day` 行为，实测全过） |
-| API | 26 个路由，零依赖启动（无库时走内存模式） |
+| API | 29 个路由，零依赖启动（无库时走内存模式） |
 | 实时推送 | SSE，实测 350ms 内到达 |
 | 容器 | `docker-compose.yml`：`room-db` + `room-api`，实测端到端通过 |
-| 单测 | `server/api/test/api.test.js` 64 项 |
+| 单测 | `server/api/test/api.test.js` 73 项 |
 | 功能 / 对抗测试 | 42 条黑盒用例 + 21 个对抗探针；14 个问题已全部修复，对抗探针 0 BUG（见 `server/api/test/*.report.md`） |
 | 账号与会话 | 改密 / 换手机号 / 注销（7 天冷却，登录即撤销，到期自动执行）/ 单设备顶号 / 登录限流 / 临时密码强制改密（2026-11-25 补） |
 | 图片 / 语音 | 上传（图片 ≤10MB、语音 ≤5MB / 1–60 秒）→ 发消息 → 取址；按「可见消息」鉴权；媒体落本地盘（2026-11-30 补） |
-| 定时任务 | 注销扫描 + 每日卡（1/7/14/21）+ 21 天清理；清理默认 dry-run，设 `PURGE_ENABLED=1` 才真删 |
-| 每日卡 | 每天一人一篇，1/7/14/21 四档；留过停在 rev=1；配了模型就由大模型写（文字 + 图片，每天最多 6 张；失败降级、限次、可升级），没配用确定性摘要；标准见 `docs/CARD-STANDARD.md` |
+| 定时任务 | 注销扫描 + 每日卡（1/7/14/21）+ 21 天清理；清理默认 dry-run（不写 rev21、不删原文），设 `PURGE_ENABLED=1` 才真删；容器里这两个开关由 `docker-compose.yml` 透传 |
+| 每日卡 | 每天一人一篇，1/7/14/21 四档；`CARD_STRATEGY=ladder`（默认）：一天抽一次事实 JSON（两人共用）→ rev1 按事实写 → rev7/14/21 逐级压上一版；rev21 先写卡再删原文；写后校验（第三人称/提图词/评价词/因果/昵称/引用/长度），不过重写一次；没配模型用确定性兜底（引原话、不提图、不数条）；每档把图存进 `day_cards.photos`（6/3/1/0） |
+| 特别记忆 | 不进卡文；`GET/POST /v1/days/:date/marks`、`DELETE /v1/days/:date/marks/:id`，只看得到自己的，原文页打小点 |
+| 卡评测 | `server/api/test/fixtures/cards.fixtures.json` 20 个固定的一天；`node test/cards.eval.mjs --strategy direct,ladder` 输出指标表；`scripts/card-preview.mjs` 不动库看四档正文 |
 | 业务规则验收 | `server/scripts/verify-story.ps1` 22 项 |
 | 真库验收 | `check-all.ps1` 四套全过；`server/api/test/pg.check.mjs` 13 项全过（2026-12-01 实测，Postgres 16） |
 | 时间线 | 留过/到期的天写 `anchor_seq`：房间只留一行日期；`/v1/room/timeline` 给日期行，`/v1/days/:date/originals` 给留过那天的原文（2026-12-01 补） |
@@ -104,7 +106,7 @@ node partner.mjs close "今晚到这儿"
 
 ```
 node _design/smoke.js                        界面 116 项
-node server/api/test/api.test.js             接口 64 项
+node server/api/test/api.test.js             接口 73 项
 powershell -File server/scripts/verify-story.ps1   业务规则 22 项
 docker exec room-db psql -f /tmp/verify.sql  数据库约束 11 条 + 2 条行为
 node server/api/test/pg.check.mjs             真库定向 13 项（需 docker compose）

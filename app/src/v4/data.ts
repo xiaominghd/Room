@@ -1,4 +1,4 @@
-﻿// 假数据：先把「形态」铺满，接口后面再一个个换掉。
+// 假数据：先把「形态」铺满，接口后面再一个个换掉。
 // 和 demo 里的 S 对应，文案一模一样。
 
 export type M = {
@@ -19,11 +19,12 @@ export type Day = {
   key: string; // 2025-10-17
   age: number;
   keeps: { me?: boolean; them?: boolean };
-  card?: { my: string; theirs: string };
-  photos?: number;
+  card?: { my: string; theirs: string; rev?: number };
+  photos?: number; // 老字段：只有数量；接口回的是 photoList
+  photoList?: { id: string; mediaId?: string; mark?: boolean }[];
   originals?: M[];
   moment?: { me?: string; them?: string };
-  marks?: string[];
+  marks?: string[]; // 自己标的特别记忆：只在原文页显示成小点
 };
 
 export const ME = { name: '小满', phone: '138****8000', joined: '2025 年 9 月 12 日' };

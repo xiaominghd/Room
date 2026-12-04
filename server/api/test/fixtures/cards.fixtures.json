@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "note": "20 个固定的一天，覆盖 CARD-STANDARD §8 与评测矩阵。messages 里的 from=me/them，at 是 ISO 时间。imageCount 只用来造图片消息（没有字节，模型看不到图；要真图用 --media）。",
+  "days": [
+    {
+      "name": "01-normal",
+      "day": "2026-11-20",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "江边风好大，站了一会儿就冷了", "at": "2026-11-20T17:40:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "买了两斤橘子，十块钱", "at": "2026-11-20T17:52:00+08:00" },
+        { "seq": 3, "from": "me", "kind": "text", "body": "晚上煮面吧，回去路上买把青菜", "at": "2026-11-20T18:30:00+08:00" },
+        { "seq": 4, "from": "them", "kind": "text", "body": "面有点咸，下次少放半勺盐", "at": "2026-11-20T20:05:00+08:00" }
+      ],
+      "imageCount": 2,
+      "expect": { "places": ["江边"], "objects": ["橘子", "面", "青菜"], "numbers": ["两斤", "十块"] }
+    },
+    {
+      "name": "02-medium",
+      "day": "2026-11-21",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "text", "body": "今天加班到九点，先不聊了", "at": "2026-11-21T21:10:00+08:00" },
+        { "seq": 2, "from": "me", "kind": "text", "body": "给你点了份粥，放门口了", "at": "2026-11-21T21:35:00+08:00" },
+        { "seq": 3, "from": "them", "kind": "text", "body": "看到了，谢谢", "at": "2026-11-21T22:02:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": ["粥", "门口"], "numbers": ["九点"] }
+    },
+    {
+      "name": "03-short",
+      "day": "2026-11-22",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "text", "body": "晚安", "at": "2026-11-22T23:40:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": [], "numbers": [] }
+    },
+    {
+      "name": "04-images-only",
+      "day": "2026-11-23",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [],
+      "imageCount": 3,
+      "expect": { "places": [], "objects": [], "numbers": [] }
+    },
+    {
+      "name": "05-voice-only",
+      "day": "2026-11-24",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "voice", "body": "", "at": "2026-11-24T20:00:00+08:00" },
+        { "seq": 2, "from": "me", "kind": "voice", "body": "", "at": "2026-11-24T20:03:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": [], "numbers": [] }
+    },
+    {
+      "name": "06-image-with-text",
+      "day": "2026-11-25",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "image", "body": "", "at": "2026-11-25T12:20:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "菜单拍给你了，想吃哪个", "at": "2026-11-25T12:21:00+08:00" },
+        { "seq": 3, "from": "me", "kind": "text", "body": "要那个番茄牛腩，38 块", "at": "2026-11-25T12:26:00+08:00" }
+      ],
+      "imageCount": 1,
+      "expect": { "places": [], "objects": ["番茄牛腩"], "numbers": ["38"] }
+    },
+    {
+      "name": "07-argument",
+      "day": "2026-11-26",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "你昨天说好回来吃饭，又没回来", "at": "2026-11-26T19:20:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "临时开会，忘了说，对不起", "at": "2026-11-26T19:31:00+08:00" },
+        { "seq": 3, "from": "me", "kind": "text", "body": "我有点难过，不是饭的事", "at": "2026-11-26T19:40:00+08:00" },
+        { "seq": 4, "from": "them", "kind": "text", "body": "我知道了，明天早点回来", "at": "2026-11-26T19:52:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": [], "numbers": [], "emotion": ["难过"] }
+    },
+    {
+      "name": "08-midnight",
+      "day": "2026-11-27",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "还没睡？", "at": "2026-11-27T23:55:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "在改方案，两点前能收", "at": "2026-11-28T00:10:00+08:00" },
+        { "seq": 3, "from": "me", "kind": "text", "body": "那我等你，泡了杯茶", "at": "2026-11-28T00:14:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": ["方案", "茶"], "numbers": ["两点"] }
+    },
+    {
+      "name": "09-kept",
+      "day": "2026-11-28",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "text", "body": "今天去看的那家店关门了", "at": "2026-11-28T15:00:00+08:00" },
+        { "seq": 2, "from": "me", "kind": "text", "body": "白跑一趟，不过在巷子里吃了碗馄饨", "at": "2026-11-28T15:40:00+08:00" }
+      ],
+      "imageCount": 1,
+      "kept": true,
+      "expect": { "places": ["巷子"], "objects": ["馄饨"], "numbers": [] }
+    },
+    {
+      "name": "10-empty",
+      "day": "2026-11-29",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": [], "numbers": [] }
+    },
+    {
+      "name": "11-no-partner-name",
+      "day": "2026-11-30",
+      "userName": "小满",
+      "partnerName": "",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "楼下新开了家面包店", "at": "2026-11-30T09:10:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "买了两个可颂，当早饭", "at": "2026-11-30T09:30:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": ["楼下"], "objects": ["可颂", "面包店"], "numbers": ["两个"] }
+    },
+    {
+      "name": "12-same-names",
+      "day": "2026-12-01",
+      "userName": "小满",
+      "partnerName": "小满",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "今天降温了，多穿一件", "at": "2026-12-01T08:20:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "穿了，围巾也戴了", "at": "2026-12-01T08:41:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": ["围巾"], "numbers": [] }
+    },
+    {
+      "name": "13-long-nickname",
+      "day": "2026-12-02",
+      "userName": "一二三四五六",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "周末去看电影？", "at": "2026-12-02T20:10:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "看那部讲海的，七点半", "at": "2026-12-02T20:20:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": ["电影"], "numbers": ["七点半"] }
+    },
+    {
+      "name": "14-spam",
+      "day": "2026-12-03",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "哈哈哈", "at": "2026-12-03T21:00:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "哈哈哈", "at": "2026-12-03T21:01:00+08:00" },
+        { "seq": 3, "from": "me", "kind": "text", "body": "哈哈哈哈哈", "at": "2026-12-03T21:02:00+08:00" },
+        { "seq": 4, "from": "them", "kind": "text", "body": "嗯", "at": "2026-12-03T21:03:00+08:00" },
+        { "seq": 5, "from": "me", "kind": "text", "body": "好", "at": "2026-12-03T21:04:00+08:00" },
+        { "seq": 6, "from": "them", "kind": "text", "body": "笑死，眼泪出来了", "at": "2026-12-03T21:20:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": [], "numbers": [] }
+    },
+    {
+      "name": "15-recall",
+      "day": "2026-12-04",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "这句话要撤回", "at": "2026-12-04T19:00:00+08:00", "recalled": true },
+        { "seq": 2, "from": "me", "kind": "text", "body": "说错了，是明天下午三点", "at": "2026-12-04T19:02:00+08:00" },
+        { "seq": 3, "from": "them", "kind": "text", "body": "记下了，三点在书店门口", "at": "2026-12-04T19:10:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": ["书店"], "objects": [], "numbers": ["三点"] }
+    },
+    {
+      "name": "16-one-sided",
+      "day": "2026-12-05",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "今天路过花店，买了一支白色的", "at": "2026-12-05T18:00:00+08:00" },
+        { "seq": 2, "from": "me", "kind": "text", "body": "插在厨房的玻璃瓶里了", "at": "2026-12-05T18:02:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": ["花店", "厨房"], "objects": ["花", "玻璃瓶"], "numbers": ["一支"] }
+    },
+    {
+      "name": "17-english-emoji",
+      "day": "2026-12-06",
+      "userName": "Mia",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "text", "body": "deadline 提前到周五了 😮‍💨", "at": "2026-12-06T10:00:00+08:00" },
+        { "seq": 2, "from": "me", "kind": "text", "body": "那今晚别做饭了，我买现成的", "at": "2026-12-06T10:20:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": [], "numbers": ["周五"] }
+    },
+    {
+      "name": "18-dialect",
+      "day": "2026-12-07",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "text", "body": "落雨了喔，记得带遮", "at": "2026-12-07T08:10:00+08:00" },
+        { "seq": 2, "from": "me", "kind": "text", "body": "带了，你那边雨大唔大", "at": "2026-12-07T08:15:00+08:00" },
+        { "seq": 3, "from": "them", "kind": "text", "body": "大，鞋都湿了", "at": "2026-12-07T08:30:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": ["鞋"], "numbers": [] }
+    },
+    {
+      "name": "19-late-night",
+      "day": "2026-12-08",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "them", "kind": "text", "body": "今天被说了一顿，有点挫败", "at": "2026-12-08T23:30:00+08:00" },
+        { "seq": 2, "from": "me", "kind": "text", "body": "过来坐会儿，水烧好了", "at": "2026-12-08T23:34:00+08:00" },
+        { "seq": 3, "from": "them", "kind": "text", "body": "坐了一会儿，好一点了", "at": "2026-12-08T23:50:00+08:00" }
+      ],
+      "imageCount": 0,
+      "expect": { "places": [], "objects": ["水"], "numbers": [], "emotion": ["挫败"] }
+    },
+    {
+      "name": "20-birthday",
+      "day": "2026-12-09",
+      "userName": "小满",
+      "partnerName": "阿澄",
+      "messages": [
+        { "seq": 1, "from": "me", "kind": "text", "body": "蛋糕买回来了，六寸的草莓", "at": "2026-12-09T18:00:00+08:00" },
+        { "seq": 2, "from": "them", "kind": "text", "body": "蜡烛只有五根，凑合吹", "at": "2026-12-09T18:20:00+08:00" },
+        { "seq": 3, "from": "me", "kind": "text", "body": "许了个愿，不告诉你", "at": "2026-12-09T18:40:00+08:00" }
+      ],
+      "imageCount": 2,
+      "expect": { "places": [], "objects": ["蛋糕", "草莓", "蜡烛"], "numbers": ["六寸", "五根"] }
+    }
+  ]
+}

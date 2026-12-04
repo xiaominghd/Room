@@ -4,10 +4,13 @@
 //   第 1 天：那天的原文收成一张卡（一人一篇）
 //   第 7 / 14 天：各压一次，越来越短
 //   第 21 天：压最后一次，原文删除；留过的那天停在最详细那版
-// 现在没有 AI：用确定性摘要兜底（文字取原句、图片/语音给数量），
-// 以后接模型时只换 buildCardText 的实现，调度和存储不动。
+//
+// 这里只放「调度 + 确定性兜底」；交给模型写的那部分在 card-writer.js。
+// 兜底文本也必须符合标准：不提图、不数条、不写第一人称——它是用户真的会看到的卡。
 
-import { loadDayImageBlocks } from './card-images.js';
+import { loadDayImageBlocks, pickDayPhotos, photoLimitFor } from './card-images.js';
+import { extractDayFacts } from './card-facts.js';
+import { contentUnits, scoreMessage } from './card-select.js';
 
 const DAY_MS = 86400000;
 
@@ -15,6 +18,35 @@ const DAY_MS = 86400000;
 export function dateLabel(day) {
   const [, m, d] = String(day).split('-');
   return `${Number(m)} 月 ${Number(d)} 日`;
+}
+
+function clamp(n, min, max) {
+  return Math.min(max, Math.max(min, n));
+}
+
+/**
+ * 当天四个目标长度。C 用「选中的文字」算（不是全部消息）——否则刷屏日
+ * 会被抬高目标，模型只能凑字。CARD-STANDARD §5。
+ * 下限按「一句完整话」定：rev14 装得下「人 + 地点 + 动作 + 一样东西」。
+ */
+export function cardLengths(messages) {
+  const C = contentUnits(messages);
+  const L1 = clamp(Math.round(0.45 * C), 16, 320);
+  const L7 = clamp(Math.round(0.6 * L1), 16, 180);
+  const L14 = clamp(Math.round(0.55 * L7), 14, 90);
+  const L21 = clamp(Math.round(0.4 * L14), 8, 30);
+  return { C, L1, L7, L14, L21 };
+}
+
+export function lengthFor(rev, lengths) {
+  if (rev >= 21) return lengths.L21;
+  if (rev >= 14) return lengths.L14;
+  if (rev >= 7) return lengths.L7;
+  return lengths.L1;
+}
+
+export function rangeFor(L) {
+  return { min: Math.max(6, Math.round(L * 0.8)), max: Math.round(L * 1.2) };
 }
 
 function clip(text, max) {
@@ -37,67 +69,87 @@ export function collectDay(messages) {
   return { lines, images, voices, count: lines.length + images + voices };
 }
 
-function mediaNote(images, voices) {
-  const parts = [];
-  if (images) parts.push(`${images} 张图`);
-  if (voices) parts.push(`${voices} 段语音`);
-  return parts.length ? parts.join('、') : '';
+/** 引用原话：引用不计入口吻违规，所以兜底最忠实的写法就是引原话 */
+function quote(text, max) {
+  const s = clip(text, max);
+  return s ? `「${s}」` : '';
 }
 
+/** 挑出最值得当「一行事实」的那句（分数最高，同分取早的） */
+function bestLine(lines) {
+  let best = '';
+  let bestScore = -Infinity;
+  for (const t of lines) {
+    const s = scoreMessage({ body: t });
+    if (s > bestScore) { best = t; bestScore = s; }
+  }
+  return best;
+}
+
+// 每一档引一句原话，长度递减；不数条、不提图、不写第一人称。
+// 只有 rev21 带日期前缀（标准要求），其余靠卡页标题显示日期。
+const QUOTE_CAP = { 1: 64, 7: 40, 14: 24, 21: 16 };
+
 /**
- * 生成一版卡文。rev 越大越短；无论多短都至少留一行事实。
+ * 生成一版卡文（确定性兜底）。rev 越大越短；无论多短都至少留一行事实。
+ * 不写「N 条」「发了 X 张图」——那是标准里的反例。
  * messages 是那天的原始消息（repo.messagesOfDay 的返回）。
  */
 export function buildCardText({ day, messages, rev }) {
   const when = dateLabel(day);
-  const { lines, images, voices, count } = collectDay(messages);
-  const media = mediaNote(images, voices);
+  const { lines, count } = collectDay(messages);
+  const best = bestLine(lines);
 
-  if (rev >= 21) {
-    if (!count) return `${when} · 这一天没有留下话`;
-    return `${when} · ${count} 条${media ? `（${media}）` : ''}`;
+  if (!count) {
+    return rev >= 21 ? `${when} · 这一天没有留下话` : '这一天没有留下话。';
+  }
+  if (!lines.length) {
+    // 只有图 / 语音：不提「图」，也不数条
+    return rev >= 21 ? `${when} · 那天没有留下话` : '那天没有留下话。';
   }
 
-  if (rev >= 14) {
-    if (!count) return `${when} · 没有留下话`;
-    return `${when} · 说了 ${lines.length} 句${media ? `，${media}` : ''}`;
-  }
-
-  if (rev >= 7) {
-    if (!count) return `${when}。这一天没有留下话。`;
-    const first = lines[0] ? `「${clip(lines[0], 24)}」` : '';
-    return `${when}。${first}共 ${count} 条${media ? `，${media}` : ''}。`;
-  }
-
-  // rev = 1：最详细的一版
-  if (!count) return `${when}。这一天没有留下话。`;
-  const picked = lines.slice(0, 3).map((t) => `「${clip(t, 32)}」`);
-  let text = `${when}。${picked.join('')}`;
-  if (lines.length > picked.length) text += `还有 ${lines.length - picked.length} 句。`;
-  if (media) text += `发了 ${media}。`;
-  return text;
+  const L = lengthFor(rev, cardLengths(messages));
+  const hardCap = rev >= 21 ? QUOTE_CAP[21] : rev >= 14 ? QUOTE_CAP[14] : rev >= 7 ? QUOTE_CAP[7] : QUOTE_CAP[1];
+  const cap = Math.max(6, Math.min(L, hardCap));
+  // 两个「」也算进这一档的预算，否则 rev14/21 会稳定超一点
+  const body = quote(best, Math.max(2, cap - 2));
+  return rev >= 21 ? `${when} · ${body}` : body;
 }
 
-/** 该不该压到这一版（和 domain.targetRev 同口径，但这里只管卡的档位） */
-export function revsFor(age, kept) {
+/**
+ * 该压到哪几版（和 domain.targetRev 同口径）。
+ * final=false 时不出 21：清理还是 dry-run 的时候，不能把这一天提前定型。
+ */
+export function revsFor(age, kept, final = true) {
   if (kept) return [1]; // 留过：停在最详细那版，不再压
   const revs = [1];
   if (age >= 7) revs.push(7);
   if (age >= 14) revs.push(14);
+  if (final && age >= 21) revs.push(21);
   return revs;
 }
 
 /**
  * 把一天缺的卡补齐（一人一篇）；已有的版本不覆盖，但「降级卡」可以升级成 ok。
  * write 由调度器注入（大模型写作器）；不传就用确定性摘要。
- * ladder 模式下会把上一档正文传给 write，保证逐级压缩。
+ * extract 同理（事实层用的模型调用），默认用 card-facts.js。
+ *
+ * final=false 时只补到 rev14，不写 rev21——21 版意味着这一天定型，
+ * 必须和「删原文」一起发生。
  */
-export async function syncDayCards(repo, { day, age, today, users, write = null }) {
+export async function syncDayCards(repo, {
+  day, age, today, users, write = null, extract = null, final = true,
+}) {
   const messages = await repo.messagesOfDay(day.id);
   const keeps = await repo.keepsOf(day.id);
   const kept = keeps.length > 0;
   const existing = await repo.cardsOf(day.id);
-  const revs = revsFor(age, kept);
+  // 已经定型：这一天的卡不再动（day_cards_guard 也会拒绝非 21 版插入）
+  if (existing.some((c) => Number(c.rev) >= 21)) {
+    return { kept, created: [], upgraded: [], finalized: true };
+  }
+
+  const revs = revsFor(age, kept, final);
   const created = [];
   const upgraded = [];
   const written = new Map(); // `${userId}:${rev}` → { text, status }
@@ -106,6 +158,25 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
     if (!imageBlocks) imageBlocks = await loadDayImageBlocks(repo, messages);
     return imageBlocks;
   };
+
+  // 事实层：一天抽一次，两个人共用（消息和图片是同一份）
+  const strategy = String(process.env.CARD_STRATEGY || 'ladder').trim();
+  const wantFacts = !!write && strategy !== 'direct'
+    && String(process.env.CARD_EXTRACT ?? '1') !== '0'
+    && revs.includes(1);
+  let facts = null;
+  if (wantFacts) {
+    const first = users[0];
+    const partner = users.find((x) => x.id !== first.id);
+    const images = await getImages();
+    const doExtract = extract || extractDayFacts;
+    facts = await doExtract({
+      day: day.day, messages, user: first, images,
+      userName: (first && first.username) || '',
+      partnerName: (partner && partner.username) || '',
+    });
+  }
+  const factsUsable = !!(facts && facts.ok);
 
   for (const rev of revs) {
     for (const u of users) {
@@ -119,13 +190,15 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
         ? written.get(`${u.id}:${prevRev}`) || existing.find((c) => c.forUser === u.id && c.rev === prevRev)
         : null;
 
-      // 图片只进最详细的一版；后几档压上一版文字
-      const images = rev === 1 && write ? await getImages() : [];
+      // 有事实时 rev1 不再看图；没有事实就走原文 + 图
+      const images = rev === 1 && write && !factsUsable ? await getImages() : [];
       const partner = users.find((x) => x.id !== u.id);
       const result = write
         ? await write({
           day: day.day, rev, messages, user: u, age, dayId: day.id,
-          previousText: prev ? prev.text : null, images,
+          previousText: prev ? prev.text : null,
+          previousStatus: prev ? prev.status : 'ok',
+          images, facts, strategy,
           userName: u.username || '', partnerName: partner ? partner.username : '',
         })
         : { text: buildCardText({ day: day.day, messages, rev }), status: 'ok' };
@@ -133,23 +206,32 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
       // 降级卡不拿降级文覆盖，省一次写
       if (current && current.status === 'degraded' && result.status !== 'ok') continue;
 
+      // 每一档存自己那一档的图（6 / 3 / 1 / 0）
+      const photos = pickDayPhotos(messages, { max: photoLimitFor(rev) });
       await repo.putCard({
         dayId: day.id,
         forUser: u.id,
         rev,
         text: result.text,
+        photos,
         status: result.status === 'degraded' ? 'degraded' : 'ok',
       });
       written.set(key, { text: result.text, status: result.status });
-      const row = { userId: u.id, rev, source: result.source || 'deterministic' };
+      const row = {
+        userId: u.id,
+        rev,
+        source: result.source || 'deterministic',
+        status: result.status === 'degraded' ? 'degraded' : 'ok',
+        codes: result.codes || [],
+      };
       if (current) upgraded.push(row);
       else created.push(row);
     }
   }
-  return { kept, created, upgraded };
+  return { kept, created, upgraded, finalized: false, facts: factsUsable };
 }
 
-/** 给 21 天清理用的最后一版文字（purge_day 会把它写进 rev=21） */
+/** 给 21 天清理用：原文删掉之后还有一行能看的（兜底，正常由模型先写好 rev21） */
 export function finalCardText(day, messages) {
   return buildCardText({ day, messages, rev: 21 });
 }

@@ -371,16 +371,48 @@ export async function createPgRepo(connectionString) {
     // ---- 日记 ----
     async cardsOf(dayId) {
       return many(
-        `select for_user as "forUser", rev, text, status from day_cards where day_id=$1 order by rev`, [dayId]
+        `select for_user as "forUser", rev, text, coalesce(photos, '[]'::jsonb) as photos, status
+         from day_cards where day_id=$1 order by rev`, [dayId]
       );
     },
-    async putCard({ dayId, forUser, rev, text, status = 'ok' }) {
+    async putCard({ dayId, forUser, rev, text, photos = null, status = 'ok' }) {
       await pool.query(
-        `insert into day_cards (day_id, for_user, rev, text, status)
-         values ($1,$2,$3,$4,$5)
-         on conflict (day_id, for_user, rev) do update set text = excluded.text, status = excluded.status`,
-        [dayId, forUser, rev, text, status]
+        `insert into day_cards (day_id, for_user, rev, text, photos, status)
+         values ($1,$2,$3,$4,coalesce($5::jsonb,'[]'::jsonb),$6)
+         on conflict (day_id, for_user, rev) do update
+           set text = excluded.text,
+               photos = case when $5::jsonb is null then day_cards.photos else excluded.photos end,
+               status = excluded.status`,
+        [dayId, forUser, rev, text, photos ? JSON.stringify(photos) : null, status]
       );
+    },
+
+    // ---- 特别记忆（只看得到自己的） ----
+    async marksOf(dayId, userId) {
+      return many(
+        `select id, source_message_id as "messageId", media_id as "mediaId", text, created_at as "createdAt"
+         from day_marks
+         where day_id=$1 and by_user=$2 and deleted_at is null
+         order by created_at`, [dayId, userId]
+      );
+    },
+    async putMark({ dayId, userId, messageId = null, mediaId = null, text = null }) {
+      // 同一条消息每个人只能有一条有效标记（marks_one_per_person）
+      return one(
+        `insert into day_marks (day_id, by_user, source_message_id, media_id, text)
+         values ($1,$2,$3,$4,$5)
+         on conflict (source_message_id, by_user) where source_message_id is not null and deleted_at is null
+         do update set text = excluded.text
+         returning id`, [dayId, userId, messageId, mediaId, text]
+      );
+    },
+    async deleteMark(markId, userId) {
+      const row = await one(
+        `update day_marks set deleted_at = now()
+         where id=$1 and by_user=$2 and deleted_at is null
+         returning id`, [markId, userId]
+      );
+      return !!row;
     },
 
     // ---- 此刻 ----
