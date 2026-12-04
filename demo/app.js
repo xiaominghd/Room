@@ -1,4 +1,4 @@
-﻿/* 房间 · 网页 demo
+/* 房间 · 网页 demo
    按 PRD 把交互串起来：导航栈、门、消息、21 天记忆、相册、此刻、留一天、设置。
    所有状态都在内存里，刷新即重置。 */
 
@@ -24,7 +24,7 @@ const S = {
   messages: [],
   seq: 0,
   days: {
-    '2025-10-02': { photos: 0, cards: { me: '那天没留下照片。', them: '那天没说什么。' }, moments: {}, marks: [], keeps: {} },
+    '2025-10-02': { photos: 0, cards: { me: '那天没留下照片。', them: '那天没说什么。' }, moments: {}, marks: [{ id: 'mk3', text: '那天傍晚下了雨。', by: 'me', msgId: null, deleted: false }], keeps: {} },
     '2025-10-09': { photos: 2, cards: { me: '那天傍晚下了雨。', them: '下班时下了雨，伞忘在工位。' }, moments: {}, marks: [], keeps: {} },
     '2025-10-16': {
       photos: 6,
@@ -245,7 +245,7 @@ function markOf(m) {
 
 /* 这条消息有没有小点：标记被删了，两个人都看不见了 */
 function isMarked(m) {
-  return !!markOf(m);
+  return !!(m && m.forceMark) || !!markOf(m);
 }
 
 function bubbleHtml(m) {
@@ -474,18 +474,11 @@ function renderDay() {
   const moments = [];
   if (day.moments && day.moments.them) moments.push(`<div class="m-row"><b>${esc(S.partner)}：</b>${esc(day.moments.them)}</div>`);
   if (day.moments && day.moments.me) moments.push(`<div class="m-row mine"><b>${esc(S.user.name)}：</b>${esc(day.moments.me)}<span class="m-tools"><button class="link" data-act="moment-add">改</button><button class="link" data-act="moment-del">删</button></span></div>`);
-  const markList = (day.marks || []).filter((k) => k && k.by === 'me' && !k.deleted);
-  const marks = markList
-    .map(
-      (k) =>
-        // 小框里只有我自己标的；卡上也能删（21 天内删影响下次压缩，21 天后删只删快照）
-        `<div class="mark"><span>${esc(k.text)}</span><button class="link mark-x" data-act="mark-del" data-id="${esc(k.id)}">删</button></div>`
-    )
-    .join('');
 
   const acts = [];
   const kept = isKept(day);
   const mine = iKept(day);
+  const hasMyMarks = (day.marks || []).some((k) => k && k.by === 'me' && !k.deleted);
   if (kept) acts.push('<span class="kept">留过</span>');
   if (age < 1) {
     if (!kept) acts.push('<span class="muted small">第 1 天起才能留</span>');
@@ -497,7 +490,7 @@ function renderDay() {
     // 没留，或者对方留了我还没留——我都可以留
     acts.push('<button class="link" data-act="keep-day">留这一天</button>');
   }
-  if (kept) acts.push('<button class="link" data-goto="day-originals">看那天的原文</button>');
+  if (kept || hasMyMarks) acts.push('<button class="link" data-goto="day-originals">看那天的原文</button>');
 
   body.innerHTML = `
     <div class="ai-line">${hasCard ? '<span class="ai-tag">AI 整理</span>' : '<span class="muted small">第 1 天才有卡</span>'}</div>
@@ -508,7 +501,6 @@ function renderDay() {
       ${moments.join('') || ''}
       <div class="moment-edit" hidden><input id="momentInput" placeholder="写一句只有这一天的话" /><button class="btn primary sm-btn" data-act="moment-save">保存</button></div>
     </div>
-    ${marks ? `<div class="marks">${marks}</div>` : ''}
     <div class="day-actions">${acts.join('')}</div>
   `;
 }
@@ -517,11 +509,35 @@ function renderDay() {
 
 function renderOriginals() {
   const key = S.openDay || '2025-10-16';
+  const day = S.days[key] || {};
+  const kept = isKept(day);
+  const age = daysAgo(key);
+  const marks = (day.marks || []).filter((k) => k && k.by === 'me' && !k.deleted);
+  // 留过：全部原文；没留过且已过 21 天：只剩标记过的句子（快照）
+  const onlyMarks = !kept && age >= 21 && marks.length > 0;
   const list = dayOfMessages(key);
+
   const title = screenEl.querySelector('.page[data-page="day-originals"] .page-title');
   if (title) title.textContent = dayLabel(key);
   const feed = screenEl.querySelector('.page[data-page="day-originals"] .feed');
   if (!feed) return;
+
+  if (onlyMarks) {
+    const snapshots = marks.map((k) => ({
+      id: `mark-${k.id}`,
+      from: 'me',
+      kind: 'text',
+      text: k.text,
+      at: new Date(`${key}T21:00:00`).getTime(),
+      status: 'sent',
+      forceMark: true,
+    }));
+    feed.innerHTML =
+      '<div class="originals-note">原文已经收走，只留下你标过的这几句。</div>' +
+      snapshots.map((m) => bubbleHtml(m)).join('');
+    return;
+  }
+
   feed.innerHTML = list.length
     ? list.map((m) => bubbleHtml({ ...m, status: 'sent' })).join('')
     : '<div class="empty"><div class="empty-tx">这一天的原文只在这里</div></div>';

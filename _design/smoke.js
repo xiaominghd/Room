@@ -1,4 +1,4 @@
-﻿/* 用假 DOM 跑一遍 demo 的逻辑：页面切换、弹层、渲染、28 天记忆 */
+/* 用假 DOM 跑一遍 demo 的逻辑：页面切换、弹层、渲染、28 天记忆 */
 const fs = require('fs');
 const vm = require('vm');
 
@@ -243,7 +243,7 @@ check('点 × 能取消引用', api.S.quote === null);
 api.S.openDay = '2025-10-16';
 api.renderDay();
 check('21 天内有「取消留这一天」', day.innerHTML.includes('取消留这一天'));
-check('卡上有删除入口', day.innerHTML.includes('data-act="mark-del"'));
+check('卡上没有特别记忆区块', !day.innerHTML.includes('class="marks"'));
 check('对方标的，我看不到', !day.innerHTML.includes('晚安，做个好梦'));
 check('也不再写「阿澄 标的」', !day.innerHTML.includes('阿澄 标的'));
 
@@ -437,7 +437,7 @@ check('对方留过、我还没留 → 我还能留', day.innerHTML.includes('da
 day16.keeps = { me: false, them: false };
 api.renderDay();
 check('两边都不留 → 回到不留', !api.isKept(day16));
-check('不留之后没有「看那天的原文」', !day.innerHTML.includes('data-goto="day-originals"'));
+check('不留但有特别记忆，仍能看原文', day.innerHTML.includes('data-goto="day-originals"'));
 day16.keeps = { me: true };
 
 // 日记：一人一份，各看各的
