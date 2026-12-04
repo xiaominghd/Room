@@ -129,8 +129,9 @@ LLM_MODEL=deepseek-chat
 
 规则：
 
-- **只依据当天消息**：prompt 里逐条给「昵称：…」，要求不编造、不评价、不写标题、不用感叹号。
+- **只依据当天消息**：prompt 里逐条给「昵称：…」，要求不编造、不评价、不写标题、不用感叹号；材料里没有的动作/道具（收好手机、屏幕亮着）一律不许写。
 - **四档长度**：按当天「选中的」文字量算 C，`L1=0.45C`、`L7=0.6L1`、`L14=0.55L7`、`L21=0.4L14`；rev21 是「日期 · 一句事实」，含日期 ≤45 字。
+- **压缩是真的在压**：rev7/14/21 只拿上一版；压出来的字有 30% 以上要能在上一版里找到，否则重来一次，再不行就裁上一版（绝不用重写的那版）；结果不许比上一版长。
 - **失败降级**：超时 / 4xx / 5xx / 空返回 / 两次校验都不过 → 落一行事实（引原话），`status='degraded'`；下一轮扫描会拿模型结果把它升级成 `ok`（rev21 除外：定型后原文已删）。
 - **限次**：一轮扫描最多 `CARD_LLM_MAX_PER_RUN` 次；用完的卡留在下一轮。同一张卡已有 `ok` 就不再调用。
 - **省钱**：只有图片/语音、没有文字的一天不调模型（直接确定性兜底）；事实层一天只抽一次，两个人共用。
@@ -138,20 +139,33 @@ LLM_MODEL=deepseek-chat
 
 调模型的上限、重试、清洗、校验都在 `src/card-writer.js`，事实层在 `src/card-facts.js`，与调度（`server.js` 的 sweep）分开。
 
-想看真实输出又不想写库：
+想看真实输出又不想写库（脚本默认读 `server/.env`，也就是真模型）：
 
 ```bash
 cd server/api
 node scripts/card-preview.mjs --fixture 01-normal                        # 四档正文 + 字数/状态/违规码
 node scripts/card-preview.mjs --fixture 01-normal --strategy direct     # 对照：每档重看原文
 node scripts/card-preview.mjs --all --json > out/preview.json           # 20 个固定样例全跑
+node scripts/card-preview.mjs --fixture 01-normal --no-env             # 故意不读 .env：看兜底长什么样
 ```
 
 评测（20 天 × 任意策略）：
 
 ```bash
-node test/cards.eval.mjs --strategy direct,ladder --out out/cards.csv
+node test/cards.eval.mjs --strategy ladder,direct --out out/cards.csv
 ```
+
+### 换模型 / 换规则之后：把旧卡重做一遍
+
+老的 `ok` 卡会被「已有正常卡就不再动」跳过，所以换模型后要一次性重做（默认 dry-run）：
+
+```bash
+docker cp server/api/scripts/recard.mjs room-api:/app/scripts/recard.mjs
+docker exec room-api node scripts/recard.mjs                    # 只报告：会重做哪些天
+docker exec room-api node scripts/recard.mjs --room <uuid> --apply --limit 10
+```
+
+只动「没人留、还没有 rev21」的天；留过的停在 rev1，定型的不再改。
 
 卡的写作标准（口吻、情绪边界、动态长度、验收）见 [`docs/CARD-STANDARD.md`](../../docs/CARD-STANDARD.md)。
 

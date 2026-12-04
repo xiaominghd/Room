@@ -153,18 +153,49 @@ function ensureEnd(s) {
   return t;
 }
 
+/**
+ * rev14/21 不该出现名字：模型写了就换成「两个人」。
+ * 这是确定性的替换（只改主语，不新增事实），比为了一个名字再调一次模型划算。
+ */
+export function stripNames(text, names = [], rev = 1) {
+  let t = String(text || '');
+  if (rev < 14 || !Array.isArray(names) || !names.length) return t;
+  const [a, b] = names;
+  if (a && b) t = t.split(`${a}和${b}`).join('两个人').split(`${b}和${a}`).join('两个人');
+  for (const n of names) if (n) t = t.split(n).join('两个人');
+  // 「两个人两个人」这种叠词收一下
+  t = t.replace(/两个人(?:和?两个人)+/g, '两个人');
+  return t;
+}
+
 /** 清洗 + 补齐 rev21 日期前缀 + 按档位压到上限 */
-export function normalizeCardText(raw, rev, day, L) {
+export function normalizeCardText(raw, rev, day, L, names = []) {
   const t = cleanCardText(raw, rev, null);
   if (!t) return '';
   if (rev >= 21) {
     const sp = splitDatePrefix(t, day);
     const maxBody = Math.max(8, Math.min(30, Math.round(L * 1.35)));
-    const body = ensureEnd(trimToLength(sp.rest, maxBody));
-    return body ? `${dateLabel(day)} · ${body}` : '';
+    const body = ensureEnd(trimToLength(stripNames(sp.rest, names, rev), maxBody));
+    return hasChinese(body) ? `${dateLabel(day)} · ${body}` : '';
   }
   const max = Math.max(rev >= 14 ? 16 : 20, Math.round(L * 1.35));
-  return ensureEnd(trimToLength(t, max));
+  const out = ensureEnd(trimToLength(stripNames(t, names, rev), max));
+  return hasChinese(out) ? out : '';
+}
+
+/** 正文里至少得有一个汉字：只有日期 / 数字 / 标点的不算正文 */
+export function hasChinese(t) {
+  return /[\u4e00-\u9fa5]/.test(String(t || ''));
+}
+
+/** 去掉日期、主语、标点之后还剩多少「内容」：少于 2 个字等于没写 */
+export function contentCore(prose, names = []) {
+  let s = String(prose || '');
+  s = s.replace(/\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}\s*日?/g, '');
+  s = s.replace(/\d{1,2}\s*月\s*\d{1,2}\s*日/g, '');
+  s = s.split('两个人').join('');
+  for (const n of names || []) if (n) s = s.split(n).join('');
+  return s.replace(/[，。、；：,.;:\s「」“”"'!?！？…·\-—_/]/g, '');
 }
 
 /**
@@ -176,7 +207,11 @@ export function validateCard(text, { rev = 1, L = 60, day = '', names = [], evid
   if (!t) return { ok: false, codes: ['empty'], hard: ['empty'] };
   const codes = [];
   const prose = proseOf(rev, t, day);
-  if (!prose) codes.push('empty_body');
+  if (!prose || !hasChinese(prose)) codes.push('empty_body');
+  // 「2026-11-11，两个人。」这种只有日期和主语的，不算正文
+  if (contentCore(prose, names).length < 2) codes.push('empty_body');
+  // 正文不要拿日期开头（rev21 的「11 月 20 日 · 」除外，它已经被 proseOf 剥掉了）
+  if (/(?:^|\s)\d{4}\s*[-/年.]\s*\d{1,2}\s*[-/月.]\s*\d{1,2}/.test(prose)) codes.push('iso_date');
 
   // 引用里的原话不算口吻违规
   const bare = prose.replace(/「[^」]*」/g, '').replace(/“[^”]*”/g, '');
@@ -272,6 +307,7 @@ export function buildFromFactsPrompt({ day, rev, facts, lengths, userName = '', 
     nameRule(rev, names),
     `要求：${ruleFor(rev)}`,
     '只能用下面的事实，不能新增；uncertain 里的一律不写；图片只写 images 里的 scene。',
+    '事实里没有的动作、道具、动作对象，一律不要写；事实不够就只写已有的那一句，宁可短。',
     '最多一句引用，用「」，只能来自 quotes。',
     '情绪只能来自 emotions，氛围只能来自 atmosphere。',
     '图片只作参考：不写「图 / 照片 / 画面 / 镜头 / 拍」，不读图里的文字。',
@@ -319,7 +355,7 @@ export function previousRev(rev) {
 /**
  * 压出来的正文有多少能在上一版里找到（按字符二元组算）。
  * 压缩是「做减法」，所以正常结果应该大部分是上一版原字；
- * 掉到 0.5 以下基本就是模型在重写/补画面。
+ * 掉到 0.3 以下基本就是模型在重写/补画面。
  */
 export function containment(outText, prevText) {
   const A = bigrams(outText);
@@ -328,6 +364,19 @@ export function containment(outText, prevText) {
   let hit = 0;
   for (const g of A) if (B.has(g)) hit += 1;
   return hit / A.size;
+}
+
+/** 只在标点处截；截不出（没有标点）就返回 null，交给调用方决定 */
+export function trimAtBoundary(t, max) {
+  const s = String(t || '');
+  if (max <= 0) return null;
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const at = Math.max(
+    cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'),
+    cut.lastIndexOf('；'), cut.lastIndexOf('，'), cut.lastIndexOf('、'),
+  );
+  return at >= 2 ? s.slice(0, at + 1) : null;
 }
 
 const CODE_TEXT = {
@@ -452,7 +501,7 @@ export async function writeCard({
       return { text: fallback, status: 'degraded', source: 'budget', codes: ['budget'], L };
     }
     let raw = await call({ system: prompt.system, user: prompt.user, maxTokens: maxTokensFor(rev, hasImages) });
-    let text = normalizeCardText(raw, rev, day, L);
+    let text = normalizeCardText(raw, rev, day, L, names);
     let check = validateCard(text, { rev, L, day, names, evidence });
 
     if (!check.ok) {
@@ -462,20 +511,51 @@ export async function writeCard({
       }
       const fix = buildFixPrompt({ day, rev, L, lastText: text, codes: check.hard });
       raw = await call({ system: fix.system, user: fix.user, maxTokens: maxTokensFor(rev, hasImages) });
-      text = normalizeCardText(raw, rev, day, L);
+      text = normalizeCardText(raw, rev, day, L, names);
       check = validateCard(text, { rev, L, day, names, evidence });
       if (!check.ok) {
         return { text: fallback, status: 'degraded', source: 'invalid', codes: check.codes, L };
       }
     }
 
-    // 压缩必须真的更短：模型不听话时按句子裁到比上一版短（只裁不加，不算编造）
+    // 压缩不许重写：压出来的字要在上一版里找得到，否则重来一次，再不行就裁上一版
     if (useLadder) {
-      const prevLen = [...prevText].length;
+      const prevProse = proseOf(rev, prevText, day);
+      if (prevProse.length >= 4 && containment(proseOf(rev, text, day), prevProse) < 0.3) {
+        check.codes = [...new Set([...check.codes, 'drift'])];
+        if (charge()) {
+          const retry = buildDriftPrompt({ day, rev, L, previousText: prevProse });
+          raw = await call({ system: retry.system, user: retry.user, maxTokens: maxTokensFor(rev, hasImages) });
+          const retried = normalizeCardText(raw, rev, day, L, names);
+          const v2 = validateCard(retried, { rev, L, day, names, evidence });
+          if (v2.ok && containment(proseOf(rev, retried, day), prevProse) >= 0.3) {
+            text = retried;
+            check = v2;
+          }
+        }
+        if (containment(proseOf(rev, text, day), prevProse) < 0.3) {
+          // 还是不在上一版里：只裁上一版，绝不采用重写的那版
+          const target = Math.max(6, Math.min(Math.round(L * 1.2), prevProse.length - 1));
+          const body = ensureEnd(balanceQuotes(trimToLength(stripNames(prevProse, names, rev), target)));
+          text = rev >= 21 ? `${dateLabel(day)} · ${body}` : body;
+          check = validateCard(text, { rev, L, day, names, evidence });
+          check.codes = [...new Set([...check.codes, 'kept_prev'])];
+          if (!check.ok) {
+            return { text: fallback, status: 'degraded', source: 'invalid', codes: check.codes, L };
+          }
+        }
+      }
+    }
+
+    // 不许变长：只有模型写长了才裁回上一版的长度；等长是允许的（可能就一句很短的话）
+    if (useLadder) {
+      const prevProse = proseOf(rev, prevText, day);
+      const prevLen = prevProse.length;
       const curProse = proseOf(rev, text, day);
-      if (prevLen > 8 && curProse.length >= prevLen) {
-        const body = ensureEnd(balanceQuotes(trimToLength(curProse, Math.max(6, prevLen - 1))));
-        text = rev >= 21 ? `${dateLabel(day)} · ${body}` : body;
+      if (curProse.length > prevLen) {
+        const body = trimAtBoundary(curProse, prevLen) || trimToLength(curProse, prevLen);
+        const fixed = ensureEnd(balanceQuotes(body));
+        text = rev >= 21 ? `${dateLabel(day)} · ${fixed}` : fixed;
         check = validateCard(text, { rev, L, day, names, evidence });
         check.codes = [...new Set([...check.codes, 'trimmed'])];
         if (!check.ok) {

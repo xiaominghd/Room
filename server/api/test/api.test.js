@@ -1161,9 +1161,9 @@ test('逐级压缩：rev=7 的 prompt 只拿上一版，不再看原文', async 
       messages: [{ kind: 'text', senderId: 'u1', body: '这一段原文不该出现在压缩 prompt 里' }],
       user: { id: 'u1' },
       previousText: '第一版的正文',
-      deps: { strategy: 'ladder', chat: async (p) => { captured = p; return '压过的一版'; } },
+      deps: { strategy: 'ladder', chat: async (p) => { captured = p; return '第一版。'; } },
     });
-    assert.equal(out.text, '压过的一版。');
+    assert.equal(out.text, '第一版。');
     assert.equal(out.source, 'llm-ladder');
     assert.match(captured.user, /上一版/);
     assert.match(captured.user, /第一版的正文/);

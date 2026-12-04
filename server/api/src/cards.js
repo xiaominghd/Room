@@ -34,7 +34,8 @@ export function cardLengths(messages) {
   const L1 = clamp(Math.round(0.45 * C), 16, 320);
   const L7 = clamp(Math.round(0.6 * L1), 16, 180);
   const L14 = clamp(Math.round(0.55 * L7), 14, 90);
-  const L21 = clamp(Math.round(0.4 * L14), 8, 30);
+  // 12 字是「一行事实」的下限：再短就只能截出半个词
+  const L21 = clamp(Math.round(0.4 * L14), 12, 30);
   return { C, L1, L7, L14, L21 };
 }
 
