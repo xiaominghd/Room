@@ -121,10 +121,12 @@ export async function syncDayCards(repo, { day, age, today, users, write = null 
 
       // 图片只进最详细的一版；后几档压上一版文字
       const images = rev === 1 && write ? await getImages() : [];
+      const partner = users.find((x) => x.id !== u.id);
       const result = write
         ? await write({
           day: day.day, rev, messages, user: u, age, dayId: day.id,
           previousText: prev ? prev.text : null, images,
+          userName: u.username || '', partnerName: partner ? partner.username : '',
         })
         : { text: buildCardText({ day: day.day, messages, rev }), status: 'ok' };
       if (!result || !result.text) continue;

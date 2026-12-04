@@ -1,35 +1,36 @@
-// 卡文写作器：把「某一天的消息」写成一张卡。
+// 卡文写作器：文字在上，照片在下；正文不提图，图只作参考。
 //
-// 算法分三层：
-//   1. 选句（card-select）：从一天里挑值得进卡的句子，控制上下文预算；
-//   2. 写作（direct / ladder）：
-//        direct —— 每档都从原始选句写；
-//        ladder —— rev=1 从原文写，rev=7 压 rev=1，rev=14 压 rev=7，rev=21 压 rev=14。
-//                  逐级压保证「越来越短、不新增事实」，也省 token。
-//   3. 校验：清洗、长度硬上限；失败落一行事实（degraded），下一轮可升级。
+// 四档：
+//   rev1  一天：主场景 + 1–2 个次场景 + 具体细节
+//   rev7  一段：一个场景 + 一个细节
+//   rev14 一帧：人 + 地点 + 动作 + 一样看得见的东西
+//   rev21 一行：日期 + 一个事实 + 一点温度
 //
-// 没有配模型时，整条链退回 cards.js 的确定性摘要。
+// 称呼：rev1/rev7 可以用昵称（第一次「小满和阿澄」，之后「两个人」）；
+//       rev14/rev21 省略名字。
+// 长度：按当天内容量 C 动态给目标，上限硬、下限软，不凑字。
+// 图：模型可以看图补充细节，但正文不许出现「图/照片/拍/画面里」。
 
 import { buildCardText } from './cards.js';
-import { selectForCard } from './card-select.js';
+import { selectForCard, contentUnits } from './card-select.js';
 import { chat, isLlmConfigured, llmConfig, LlmError } from './llm.js';
 
 const SYSTEM = [
-  '你在为一间只有两个人的私密房间写「当天的卡」。',
-  '只依据用户给出的消息，不编造、不评价、不给建议、不写标题、不加引号、不用 emoji。',
-  '用中文，语气克制，像当事人自己留下的一句话，不要写成心灵鸡汤。',
-  '只输出卡片正文，不要任何解释。',
+  '你在为两个人写「那一天」的卡。第三人称，像事后回看，不像当场直播。',
+  '只写消息和图片里能确认的事；不编造、不解释原因、不替任何人下心情结论、不写心理活动、不写道理。',
+  '不补消息里没有的动作、结果或原因。',
+  '正文用「两个人」或昵称；不出现「我 / 我们 / 你」（引用原话除外）。',
+  '正文不要提图：不写「图」「照片」「拍」「画面里」；图片只作参考。',
+  '不写评价词（幸福 / 美好 / 难忘 / 治愈 / 温暖 / 珍贵），不用比喻，不用感叹号，不写标题，不分点。',
+  '只输出卡片正文。',
 ].join('');
 
 const RULES = {
-  1: '写 2–4 句、80–180 字；保留具体的人、地点、事和数字。',
-  7: '写 1–2 句、40–80 字；只留最值得记住的一个细节。',
-  14: '只写一行、不超过 40 字；像一句旁白。',
-  21: '只写一行事实、不超过 30 字；例如「12 月 3 日 · 说了 12 句」。',
+  1: '写那天的一段回放：一个主场景 + 最多两个次场景；保留 2–4 个具体细节（数字、物件、地点、动作）；最多一句原话。',
+  7: '只写一个场景 + 一个能看见的细节；删掉其他场景、引用、时间跨度。',
+  14: '只写一个画面：人 + 地点 + 动作 + 一样看得见的东西；必须是完整句；不写情绪词、引用、因果。',
+  21: '只写一行：日期 + 一个具体事实 + 一点温度；没有温度就只写事实。',
 };
-
-// 硬上限：模型不听话时兜底；DB 上限是 1200
-const HARD_MAX = { 1: 400, 7: 200, 14: 80, 21: 40 };
 
 function ruleFor(rev) {
   if (rev >= 21) return RULES[21];
@@ -38,11 +39,39 @@ function ruleFor(rev) {
   return RULES[1];
 }
 
-function hardMax(rev) {
-  if (rev >= 21) return HARD_MAX[21];
-  if (rev >= 14) return HARD_MAX[14];
-  if (rev >= 7) return HARD_MAX[7];
-  return HARD_MAX[1];
+function clamp(n, min, max) {
+  return Math.min(max, Math.max(min, n));
+}
+
+/** 当天四个目标长度 */
+export function cardLengths(messages) {
+  const C = contentUnits(messages);
+  const L1 = clamp(Math.round(0.45 * C), 16, 320);
+  const L7 = clamp(Math.round(0.6 * L1), 14, 180);
+  const L14 = clamp(Math.round(0.55 * L7), 10, 90);
+  const L21 = clamp(Math.round(0.4 * L14), 8, 45);
+  return { C, L1, L7, L14, L21 };
+}
+
+export function lengthFor(rev, lengths) {
+  if (rev >= 21) return lengths.L21;
+  if (rev >= 14) return lengths.L14;
+  if (rev >= 7) return lengths.L7;
+  return lengths.L1;
+}
+
+function rangeFor(L) {
+  return { min: Math.max(6, Math.round(L * 0.7)), max: Math.round(L * 1.2) };
+}
+
+/** 昵称：1–5 字；两个都在且不同才用「A和B」，否则「两个人」 */
+export function personNames(userName = '', partnerName = '') {
+  const ok = (s) => s && [...s].length <= 5 && !/\s/.test(s);
+  const a = String(userName || '').trim();
+  const b = String(partnerName || '').trim();
+  if (ok(a) && ok(b) && a !== b) return `${a}和${b}`;
+  if (ok(a)) return a;
+  return '两个人';
 }
 
 /** 上一档是哪一版（direct 时不用） */
@@ -54,38 +83,57 @@ export function previousRev(rev) {
 }
 
 /** 去掉代码围栏、包裹引号，压成一段；超长按句子截断 */
-export function cleanCardText(raw, rev = 1) {
+export function cleanCardText(raw, rev = 1, maxChars = null) {
   let t = String(raw || '');
   t = t.replace(/^```[a-zA-Z]*\s*/i, '').replace(/```\s*$/i, '').trim();
   t = t.replace(/^[「“"'‘]+/, '').replace(/[」”"'’]+$/, '').trim();
   t = t.replace(/\s*\n+\s*/g, ' ').replace(/[ \t]+/g, ' ').trim();
 
-  const max = hardMax(rev);
+  const HARD = { 1: 400, 7: 200, 14: 90, 21: 60 };
+  const max = maxChars || HARD[rev] || 400;
   if (t.length > max) {
     const cut = t.slice(0, max);
-    const at = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'));
-    t = at >= max * 0.5 ? cut.slice(0, at + 1) : `${cut.replace(/[，、；,:：\s]+$/, '')}…`;
+    const at = Math.max(
+      cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('；')
+    );
+    if (at >= max * 0.4) {
+      t = cut.slice(0, at + 1);
+    } else {
+      const comma = Math.max(cut.lastIndexOf('，'), cut.lastIndexOf('、'));
+      t = comma >= max * 0.5 ? cut.slice(0, comma + 1) : `${cut.replace(/[，、；,:：\s]+$/, '')}…`;
+    }
   }
   return t.slice(0, 1200);
 }
 
-/** 从原文写：选句 + 标注「我/TA」；有图就带图（最多 6 张，detail low） */
-export function buildCardPrompt({ day, rev, messages, user, images = [] }) {
+function speaker(m, user, userName, partnerName) {
+  if (m.senderId === user.id) return userName || '其中一个人';
+  return partnerName || '另一个人';
+}
+
+/** 从原文写 rev1：文字在上，图只作参考 */
+export function buildCardPrompt({ day, rev, messages, user, images = [], lengths, userName = '', partnerName = '' }) {
   const max = llmConfig().maxInputChars;
   const picked = selectForCard(messages, user.id, max);
-  const lines = picked.map((m) => `${m.senderId === user.id ? '我' : 'TA'}：${String(m.body).trim()}`);
+  const lines = picked.map((m) => `${speaker(m, user, userName, partnerName)}：${String(m.body).trim()}`);
   const body = lines.join('\n');
   const hasImages = Array.isArray(images) && images.length > 0;
+  const L = lengthFor(rev, lengths || cardLengths(messages));
+  const r = rangeFor(L);
+  const names = personNames(userName, partnerName);
 
   const userPrompt = [
     `日期：${day}`,
-    `版本：第 ${rev} 天`,
+    `目标：约 ${L} 字（${r.min}–${r.max}，不足就短，不要凑）`,
+    `称呼：${names}（第一次用昵称，之后用「两个人」；没有昵称就用「两个人」）`,
     `要求：${ruleFor(rev)}`,
-    hasImages ? '图片只写画面里能确认的东西：人物、物品、颜色、动作、场景；不猜地点、关系、心情，不读图里的文字。' : '',
-    '如果这些消息里没有值得写的，就只写一行事实。',
-    '消息：',
-    body || (hasImages ? '（这一天没有文字消息，只有图片）' : '（这一天没有文字消息）'),
-  ].filter(Boolean).join('\n');
+    '最多一句引用，用「」；没有就不写。',
+    '情绪只写明确说出来的；氛围只写能感知的。',
+    '图片只作参考，正文不要提图、照片、拍。',
+    '平淡就写平淡，不总结、不评价。',
+    '消息（按时间）：',
+    body || (hasImages ? '（这一天没有文字，只有图片）' : '（这一天没有文字）'),
+  ].join('\n');
 
   return {
     system: SYSTEM,
@@ -94,26 +142,43 @@ export function buildCardPrompt({ day, rev, messages, user, images = [] }) {
 }
 
 /** 从上一版压：只给上一版，防止每档重新总结导致漂移 */
-export function buildCompressPrompt({ day, rev, previousText }) {
+export function buildCompressPrompt({ day, rev, previousText, lengths, userName = '', partnerName = '' }) {
+  const L = lengthFor(rev, lengths || { L1: 60, L7: 36, L14: 20, L21: 10 });
+  const r = rangeFor(L);
+  const names = personNames(userName, partnerName);
+  const nameRule = rev >= 14
+    ? '不要用昵称，用「两个人」或省略主语。'
+    : `可以保留一次昵称（${names}），之后用「两个人」。`;
+
   return {
     system: SYSTEM,
     user: [
       `日期：${day}`,
-      `版本：第 ${rev} 天`,
-      `这是上一版（第 ${previousRev(rev)} 天）：`,
+      `上一版（第 ${previousRev(rev)} 天）：`,
       String(previousText || '').trim(),
-      `要求：把上一版压得更短。${ruleFor(rev)}不要新增上一版没有的事实。`,
+      `目标：约 ${L} 字（${r.min}–${r.max}，必须少于上一版；不足就短，不要凑）`,
+      `要求：${ruleFor(rev)}`,
+      nameRule,
+      '只做减法：不新增上一版没有的事实、不换事件、不换同义词、不升华。',
+      '不补因果/转折：不写因为、所以、但是、其实、后来、终于。',
+      '正文不要提图、照片、拍。',
+      '只输出正文。',
     ].join('\n'),
   };
 }
 
 /**
  * 写一张卡。返回 { text, status: 'ok'|'degraded', source }。
- * images：当天图片块（loadDayImageBlocks 的返回），只有 rev=1 直写时用。
+ * images：当天图片块（只有 rev=1 直写时用）。
  * previousText：ladder 模式下上一档的正文。
  * budget：{ left }，跨多次调用共享。
  */
-export async function writeCard({ day, rev, messages, user, previousText = null, images = [], budget = null, deps = {} }) {
+export async function writeCard({
+  day, rev, messages, user, previousText = null, images = [], budget = null,
+  userName = '', partnerName = '', deps = {},
+}) {
+  const lengths = cardLengths(messages);
+  const L = lengthFor(rev, lengths);
   const deterministic = buildCardText({ day, messages, rev });
   const fact = buildCardText({ day, messages, rev: 21 });
   const hasText = (Array.isArray(messages) ? messages : []).some(
@@ -126,7 +191,6 @@ export async function writeCard({ day, rev, messages, user, previousText = null,
   if (!isLlmConfigured()) {
     return { text: deterministic, status: 'ok', source: 'deterministic' };
   }
-  // 没有文字也没有图（且不是压上一版）：没有可总结的内容，不浪费一次调用
   if (!hasText && !hasImages && !useLadder) {
     return { text: deterministic, status: 'ok', source: 'deterministic' };
   }
@@ -138,14 +202,16 @@ export async function writeCard({ day, rev, messages, user, previousText = null,
 
   try {
     const prompt = useLadder
-      ? buildCompressPrompt({ day, rev, previousText })
-      : buildCardPrompt({ day, rev, messages, user, images });
+      ? buildCompressPrompt({ day, rev, previousText, lengths, userName, partnerName })
+      : buildCardPrompt({ day, rev, messages, user, images, lengths, userName, partnerName });
     const raw = await (deps.chat || chat)({
       system: prompt.system,
       user: prompt.user,
-      maxTokens: rev >= 14 ? 120 : hasImages ? 600 : 400,
+      maxTokens: rev >= 21 ? 160 : rev >= 14 ? 200 : hasImages ? 700 : 500,
     });
-    const text = cleanCardText(raw, rev);
+    const base = rev >= 14 ? Math.round(L * 1.6) : Math.round(L * 1.8);
+    const maxChars = rev >= 21 ? Math.max(45, L + 12) : Math.max(rev >= 14 ? 40 : 60, base);
+    const text = cleanCardText(raw, rev, maxChars);
     if (!text) throw new LlmError('empty', '模型没有返回内容');
     return { text, status: 'ok', source: useLadder ? 'llm-ladder' : 'llm' };
   } catch (e) {

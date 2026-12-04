@@ -974,22 +974,24 @@ test('卡文清洗：去掉代码围栏、包裹引号、折行', () => {
   assert.equal(cleanCardText('   '), '');
 });
 
-test('prompt：带「我/TA」标注；预算不够就不放消息', () => {
+test('prompt：带昵称标注；预算不够就不放消息', () => {
   const messages = [
     { kind: 'text', senderId: 'u1', body: '我在江边' },
     { kind: 'text', senderId: 'u2', body: '买了橘子' },
     { kind: 'image', senderId: 'u2' },
   ];
-  const p = buildCardPrompt({ day: '2026-11-20', rev: 7, messages, user: { id: 'u1' } });
-  assert.match(p.user, /我：我在江边/);
-  assert.match(p.user, /TA：买了橘子/);
+  const p = buildCardPrompt({
+    day: '2026-11-20', rev: 7, messages, user: { id: 'u1' }, userName: '小满', partnerName: '阿澄',
+  });
+  assert.match(p.user, /小满：我在江边/);
+  assert.match(p.user, /阿澄：买了橘子/);
   assert.doesNotMatch(p.user, /橘子.*橘子/);
 
   const old = process.env.LLM_MAX_INPUT_CHARS;
   process.env.LLM_MAX_INPUT_CHARS = '3';
   try {
     const cut = buildCardPrompt({ day: '2026-11-20', rev: 1, messages, user: { id: 'u1' } });
-    assert.match(cut.user, /没有文字消息/);
+    assert.match(cut.user, /没有文字/);
   } finally {
     if (old === undefined) delete process.env.LLM_MAX_INPUT_CHARS;
     else process.env.LLM_MAX_INPUT_CHARS = old;
@@ -1201,7 +1203,7 @@ test('图片块：最多 6 张、最近优先、data URL、detail low', async ()
   assert.deepEqual(decoded, [3, 4, 5, 6, 7, 8]);
 });
 
-test('只有图片的一天：prompt 带图片块和「写画面」规则', async () => {
+test('只有图片的一天：图片只作参考，正文不提图', async () => {
   const saved = { b: process.env.LLM_BASE_URL, k: process.env.LLM_API_KEY, m: process.env.LLM_MODEL };
   process.env.LLM_BASE_URL = 'http://127.0.0.1:1/v1';
   process.env.LLM_API_KEY = 'x';
@@ -1212,7 +1214,7 @@ test('只有图片的一天：prompt 带图片块和「写画面」规则', asyn
     assert.ok(Array.isArray(p.user), '有图时 content 是块数组');
     assert.equal(p.user[0].type, 'text');
     assert.match(p.user[0].text, /只有图片/);
-    assert.match(p.user[0].text, /不猜地点、关系、心情/);
+    assert.match(p.user[0].text, /不要提图/);
     assert.equal(p.user[1].type, 'image_url');
 
     let captured = null;
@@ -1259,7 +1261,7 @@ test('sync：图片只传给 rev=1，后几档不带图', async () => {
 });
 test('输出校验：超过硬上限按句子截断', () => {
   const long = '第一句话。'.repeat(20) + '没有句号的长尾巴'.repeat(5);
-  const cut = cleanCardText(long, 21);
+  const cut = cleanCardText(long, 21, 40);
   assert.ok(cut.length <= 40, `长度 ${cut.length}`);
   assert.ok(cut.endsWith('。') || cut.endsWith('…'));
 });
