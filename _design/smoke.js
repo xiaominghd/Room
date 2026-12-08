@@ -49,7 +49,7 @@ class El {
   querySelectorAll() { return []; }
 }
 
-const PAGES = ['launch','login','register','invite','invite-h5','room','album','day-card','day-originals','me','profile','account-security','forgot-password','change-password','phone-change','account-delete','notifications','export','how-it-works','privacy','terms','feedback','room-info','live'];
+const PAGES = ['launch','login','register','invite','invite-h5','room','album','day-card','day-originals','me','profile','account-security','forgot-password','change-password','phone-change','account-delete','notifications','export','privacy','terms','feedback','room-info','live'];
 const SHEETS = ['leave-room','keep-day','delete-mark','rename','logout-confirm','notify-ask','actions','image-viewer','unkeep-day'];
 
 const screenEl = new El('div');
@@ -114,7 +114,7 @@ const onSheets = () => sheetEls.filter((s) => s._cls.has('on')).map((s) => s.dat
 let fails = 0;
 const check = (label, cond) => { if (cond) console.log('  ok  ', label); else { console.log('  FAIL', label); fails += 1; } };
 
-check('24 个页面都在 screen 里', pageEls.length === 24);
+check('23 个页面都在 screen 里', pageEls.length === 23);
 check('9 个弹层都在 screen 里', sheetEls.length === 9);
 
 api.show('room');
@@ -306,7 +306,7 @@ check('H5「已装，打开」跳到开房码页', api.S.route === 'invite');
 tap('reopen-link');
 check('重新打开链接不会崩', true);
 
-// 逐页跳转：24 个页面每个都能显示，且只显示它一个
+// 逐页跳转：23 个页面每个都能显示，且只显示它一个
 let pageFails = [];
 for (const p of PAGES) {
   try {
@@ -317,7 +317,7 @@ for (const p of PAGES) {
     pageFails.push(`${p} 抛错 ${e.message}`);
   }
 }
-check('24 个页面逐一显示且只有一个在屏', pageFails.length === 0);
+check('23 个页面逐一显示且只有一个在屏', pageFails.length === 0);
 if (pageFails.length) console.log('     ', pageFails);
 
 // 每个二级页返回都不崩，且落回上一页

@@ -10,9 +10,10 @@
 
 | 目录 | 是什么 |
 |---|---|
-| [docs/](docs) | 文档。产品规则的唯一事实源是 [docs/PRD-v4.md](docs/PRD-v4.md)（v4.7） |
-| [demo/](demo) | **网页版原型**：24 屏、房间 18 个状态、12 个弹层，双击就能跑，交互已按 PRD 串通 |
-| [app/](app) | 旧的 React Native / Expo 原型（v2 模型，未按 v4 改，只作工程骨架参考） |
+| [docs/](docs) | 文档。先看 [docs/README.md](docs/README.md)；产品规则唯一事实源是 [docs/PRD-v4.md](docs/PRD-v4.md)（v4.8） |
+| [demo/](demo) | **网页版原型**：23 屏、房间 18 个状态、12 个弹层，双击就能跑，交互已按 PRD 串通 |
+| [app/](app) | **Expo App**：23 页形态齐全；登录、聊天、门、留、相册、引用/特别记忆已接后端，部分资料页仍是壳 |
+| [server/](server) | Node 后端 + Postgres schema + Docker Compose；35 个路由、99 项接口测试 |
 | [_design/](_design) | 设计源 `room-app-wireframe.kui.fig`（34 个画板）与解析产物 |
 
 ## 先看 demo
@@ -27,21 +28,23 @@
 
 ## 文档索引
 
+先看 [docs/README.md](docs/README.md)：一页说清哪份管什么、冲突时看谁、哪些已经归档。
+
 | 文件 | 内容 |
 |---|---|
-| [docs/PRD-v4.md](docs/PRD-v4.md) | 产品规则（房间 / 门 / 记忆 / 相册 / 账号 / 通知 / 未定） |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | **已定的十件事**：一页，遇到争议先看这页 |
+| [docs/PRD-v4.md](docs/PRD-v4.md) | 产品规则唯一事实源（v4.8） |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | **已定的十件事**，一页 |
+| [docs/NOW.md](docs/NOW.md) | **现状快照**：现在到底什么是真的 |
 | [docs/VISION.md](docs/VISION.md) | 产品定义、四条规则、判断标准 |
-| [docs/UI-STRUCTURE.md](docs/UI-STRUCTURE.md) | 每屏的元素结构、状态、文案（给设计用） |
+| [docs/DATA-MODEL.md](docs/DATA-MODEL.md) | 数据模型（表、字段、约束） |
 | [docs/APP-PAGES.md](docs/APP-PAGES.md) | 页面清单与跳转 |
-| [docs/BACKEND.md](docs/BACKEND.md) | 后端清单（**落后于 v4，待重写**） |
-| [docs/NOW.md](docs/NOW.md) | **现状归档**：现在到底什么是真的、什么是假的 |
-| [docs/DEV-PLAN.md](docs/DEV-PLAN.md) | **开发计划**：对照 PRD 的 79 条差异与六个阶段 |
-| [docs/STATE.md](docs/STATE.md) | 进度与待办 |
-| [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) | 后端环境搭建（Docker + Postgres，可交给别人执行） |
-| [server/api/README.md](server/api/README.md) | API：29 个接口、零依赖启动、73 项测试 |
-| [docs/VERIFY.md](docs/VERIFY.md) | **怎么检验后端对不对**：一条命令跑 21 天故事 + 五个办法 |
-| [docs/AGREEMENTS.md](docs/AGREEMENTS.md) | 工作约定 |
+| [docs/UI-STRUCTURE.md](docs/UI-STRUCTURE.md) | 每屏的元素、状态、文案 |
+| [docs/CARD-STANDARD.md](docs/CARD-STANDARD.md) | 每日卡写作标准 |
+| [docs/DEV-PLAN.md](docs/DEV-PLAN.md) | 缺口与开发计划 |
+| [docs/VERIFY.md](docs/VERIFY.md) | 怎么验证后端对不对 |
+| [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) | 后端环境搭建（Docker + Postgres） |
+
+其余文档、归档与维护规则都在 [docs/README.md](docs/README.md)。
 
 ## 自测
 
@@ -52,6 +55,7 @@ python _design/check_dom.py  # 结构：页面/弹层必须都在 #screen 里
 
 ## 状态
 
-- 产品规则：`docs/PRD-v4.md` v4.7 已定，§13 还剩两条未定
-- 界面：网页原型可用；真机 App 按 v4 搭完形态，功能只接通一部分（见 `docs/NOW.md`）
-- 后端：`server/` 跑通（29 个路由、73 项测试；账号与会话、图片/语音、21 天清理与日期行都齐了）
+- 产品规则：`docs/PRD-v4.md` v4.8 已定；未定项见 §13
+- 界面：网页原型可用；App 按 v4 搭完形态，登录/聊天/门/留已接后端，其余见 `docs/NOW.md`
+- 后端：`server/` 跑通（35 个路由、99 项测试；账号会话、图片/语音、21 天清理、每日卡 1/7/14/21 与 AI 写作都齐了）
+- 每日卡：写作标准见 `docs/CARD-STANDARD.md`，流水线与评测见 `docs/CARD-ALGORITHM.md`

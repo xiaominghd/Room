@@ -21,6 +21,8 @@ $env:DATABASE_URL="postgres://room:room_dev_pw@127.0.0.1:5432/room"; node src/se
 
 第一次用 Postgres，要先跑 `server/schema.sql`（见 `docs/ENVIRONMENT.md`）。
 
+已有库升级：按顺序执行 `server/migrations/` 里尚未跑过的 SQL；本次新增 `002_purge_day_rev21_only.sql`。
+
 ## 跑测试
 
 ```bash
@@ -28,7 +30,7 @@ cd server/api
 node test/api.test.js
 ```
 
-73 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
+99 项，覆盖：注册 / 登录 / 鉴权 / 发消息 / 幂等 / 补拉 / 关门 / 开门带卡 / 撤回 / 留的窗口 / 此刻 /
 改密码 / 换手机号 / 注销冷却与撤销 / 单设备顶号 / 登录限流 / 临时密码强制改密 / 图片与语音 / 21 天清理 /
 每日卡与 7/14/21 压缩 / 选句与逐级压缩 / 大模型写卡（成功、降级、限次、清洗） /
 以及对抗性测试找出的 14 个问题的回归（非字符串密码、超长 clientId、脏 quoteId、控制字符、零宽字符、
@@ -100,8 +102,8 @@ node test/phase0.edge.mjs     # 8 项：空白/零宽、120 秒边界、第 20/2
 | `CARD_STRATEGY` | `ladder` | `ladder` = 逐级压缩（默认）；`direct` = 每档重看原文（只用于对照） |
 | `CARD_EXTRACT` | `1` | `1` = rev1 先抽事实 JSON 再写；`0` = 关掉事实层 |
 | `CARD_MAX_IMAGES` | `6` | 每天最多带几张图给模型（按会话轮转 + 连拍合并，不是「最近几张」） |
-| `CARD_IMAGE_MAX_BYTES` | `8 MiB` | 单张图上限，超过跳过 |
-| `CARD_IMAGES_TOTAL_BYTES` | `24 MiB` | 一天图片总量上限，超过跳过 |
+| `CARD_IMAGE_MAX_BYTES` | `4 MiB` | 单张图上限，超过跳过 |
+| `CARD_IMAGES_TOTAL_BYTES` | `8 MiB` | 一天图片总量上限，超过跳过（base64 后约 11 MiB） |
 
 ---
 
@@ -133,8 +135,8 @@ LLM_MODEL=deepseek-chat
 - **四档长度**：按当天「选中的」文字量算 C，`L1=0.45C`、`L7=0.6L1`、`L14=0.55L7`、`L21=0.4L14`；rev21 是「日期 · 一句事实」，含日期 ≤45 字。
 - **压缩是真的在压**：rev7/14/21 只拿上一版；压出来的字有 30% 以上要能在上一版里找到，否则重来一次，再不行就裁上一版（绝不用重写的那版）；结果不许比上一版长。
 - **失败降级**：超时 / 4xx / 5xx / 空返回 / 两次校验都不过 → 落一行事实（引原话），`status='degraded'`；下一轮扫描会拿模型结果把它升级成 `ok`（rev21 除外：定型后原文已删）。
-- **限次**：一轮扫描最多 `CARD_LLM_MAX_PER_RUN` 次；用完的卡留在下一轮。同一张卡已有 `ok` 就不再调用。
-- **省钱**：只有图片/语音、没有文字的一天不调模型（直接确定性兜底）；事实层一天只抽一次，两个人共用。
+- **限次**：一轮扫描最多 `CARD_LLM_MAX_PER_RUN` 次（抽取 + 写卡合计）；用完的卡留在下一轮。同一张卡已有 `ok` 就不再调用。
+- **省钱**：事实层一天只抽一次，两个人共用；rev1 已经好、只缺后面档位时不再抽。只有语音、没有文字/图片的一天不调模型；只有图片的一天先用图片抽事实，再按事实写卡。
 - **隐私**：消息正文会发给模型服务方；接第三方前先确认这件事能接受。
 
 调模型的上限、重试、清洗、校验都在 `src/card-writer.js`，事实层在 `src/card-facts.js`，与调度（`server.js` 的 sweep）分开。
@@ -179,6 +181,7 @@ docker exec room-api node scripts/recard.mjs --room <uuid> --apply --limit 10
 | POST | `/v1/auth/login` | 单设备：新登录顶掉旧会话；冷却期内登录 = 撤销注销 |
 | POST | `/v1/auth/logout` | 清会话 |
 | POST | `/v1/auth/password` | 改密码：旧密码验过才改；顺手踢掉其他设备；清掉强制改密 |
+| PATCH | `/v1/auth/name` | 改昵称：1–5 字；立刻写回 `/v1/room/state` |
 | POST | `/v1/auth/phone` | 换手机号：密码 + 新号；旧号立刻释放 |
 | POST | `/v1/auth/delete` | 申请注销：7 天后执行；期间登录一次就撤销 |
 | POST | `/v1/auth/delete/cancel` | 撤销注销（没有待撤销的就 409） |
@@ -187,17 +190,22 @@ docker exec room-api node scripts/recard.mjs --room <uuid> --apply --limit 10
 | POST | `/v1/room/join` | 输码进房（满员 409） |
 | PATCH | `/v1/room` | 改房间名（1–12 字） |
 | POST | `/v1/room/recode` | 换房间码（满员不许） |
-| POST | `/v1/messages` | 发消息：`kind=text`（≤2000 字）/ `image`（带 `mediaId`）/ `voice`（`mediaId` + 1–60 秒）；`clientId` 幂等；关门时 409 |
+| POST | `/v1/messages` | 发消息：`kind=text`（≤2000 字）/ `image`（带 `mediaId`）/ `voice`（`mediaId` + 1–60 秒）；`clientId` 幂等；可带 `quoteId` 引用；关门时 409 |
 | POST | `/v1/media?kind=image\|voice` | 传图片 / 语音：body 就是文件本身，`content-type` 决定格式；图片 ≤10MB、语音 ≤5MB；返回 `media.id` |
 | GET | `/v1/media/:id` | 取图 / 取语音：按「调用者能看到的那条消息」鉴权；撤回 404，关门的人 403 |
-| GET | `/v1/feed?after=` | 补拉；**关门的人返回空**；图片 / 语音带 `mediaId`、`voiceSec`；留过/到期的天不再返回 |
+| GET | `/v1/feed?after=` | 补拉；**关门的人返回空**；图片 / 语音带 `mediaId`、`voiceSec`；带 `marked/markId` 和引用 `quote`；留过/到期的天不再返回 |
+| GET | `/v1/album?month=YYYY-MM` | 相册月历：每天 `hasCard / cardRev / kept / keptByMe / photoCount / coverMediaId / canKeep / canUnkeep` |
+| GET | `/v1/export?range=all\|30\|7` | 纯文本导出（卡 + 此刻）；`text/plain` |
+| GET | `/v1/notifications/prefs` | 通知偏好；推送通道还没接 |
+| PUT | `/v1/notifications/prefs` | 保存 `newMessage / lockScreen / quietTonight` |
+| POST | `/v1/push/token` | 注册 Expo Push token；发消息时按通知偏好/免打扰推送 |
 | GET | `/v1/room/timeline?limit=` | 房间时间线：消息 + 「留过 / 已收进相册」的日期行，按 seq 排 |
 | GET | `/v1/stream?token=` | **实时推送（SSE）**：对方发消息、门开关、撤回、某天收走都会推过来；关门的人不推 |
 | POST | `/v1/messages/:id/recall` | 2 分钟内可撤 |
 | POST | `/v1/door/close` | 关门那句不能空、≤24 字 |
 | POST | `/v1/door/knock` | 开门必须带卡，卡片进消息流 |
 | GET | `/v1/days/:date` | 那一天的日记（`rev` / `text` / `photos` / `status`）、此刻、留的状态、自己的 `marks`、`closed`（那天是否已收走） |
-| GET | `/v1/days/:date/originals` | 那天的原文，**只有留过的日子才有** |
+| GET | `/v1/days/:date/originals` | 留过的日子返回全部原文（`scope=kept`）；只标过特别记忆的日子只返回自己标过的消息（`scope=marks`） |
 | GET | `/v1/days/:date/marks` | 自己的特别记忆（含 `messageId` 与文字快照） |
 | POST | `/v1/days/:date/marks` | 标一条：`messageId` 或 `text`；同一条消息每人只有一条 |
 | DELETE | `/v1/days/:date/marks/:id` | 删自己那条；别人的删不到（404） |
@@ -209,9 +217,8 @@ docker exec room-api node scripts/recard.mjs --room <uuid> --apply --limit 10
 
 | 项 | 说明 |
 |---|---|
-| 特别记忆 | 增删查（表已建） |
-| 图片 / 语音的后续处理 | 缩略图、长边校验与压缩、原图 21 天到期删除（现在只存原文件） |
-| AI 写卡的进阶 | 文本与图片都已接（每天最多 6 张、detail low）；语音转写、按「特别记忆」选句还没做 |
+| 图片 / 语音的后续处理 | 缩略图、长边校验与压缩还没做；21 天到期会删未标记原图，标记图保留原图 |
+| AI 写卡的进阶 | 文本与图片都已接（每天最多 6 张、detail low）；语音转写还没做 |
 | 推送 | 只推新消息 |
 | 导出 | PDF / 纯文本 |
 | 注销的界面 | 后端有申请 / 撤销 / 到期扫描，App 还没接 |
@@ -231,7 +238,7 @@ src/
   store-memory.js  内存实现（测试用）
   store-pg.js      Postgres 实现（语句和 schema.sql 对得上）
 test/
-  api.test.js      22 项接口测试（内存模式，不需要数据库）
+  api.test.js      99 项接口测试（内存模式，不需要数据库）
 ```
 
 ## 三条约定

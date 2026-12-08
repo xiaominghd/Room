@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   StatusBar,
   FlatList,
-  Image,
   Keyboard,
   KeyboardAvoidingView,
   PanResponder,
@@ -11,71 +10,59 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  Vibration,
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as FS from 'expo-file-system/legacy';
+import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { Ionicons } from '@expo/vector-icons';
 import { C, R } from '../theme';
 import { TOP_INSET, useKeyboardPad } from '../ui';
 import { useNav } from '../nav';
-import { api, ApiError, Msg, openStream, uploadImage, getBase, getToken } from '../api';
+import { api, ApiError, Msg, openStream, uploadImage, uploadVoice } from '../api';
+import { MediaImage } from '../media';
+import { VoiceBubble } from '../audio';
+import { clearDraft, loadDraft, saveDraft } from '../draft';
 
 type Row = Msg & { pending?: boolean; failed?: boolean; clientId?: string };
 type DoorState = 'open' | 'half' | 'closed';
 
-/**
- * 图片消息：先带 token 下载到本地缓存，再按本地文件渲染。
- * 直接用 <Image source={{ uri, headers }}> 在部分安卓机上不带 Authorization，会静默 401。
- */
-function MediaImage({ mediaId }: { mediaId: string }) {
-  const [uri, setUri] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+function quoteDayLabel(day?: string | null) {
+  if (!day) return '已收进相册';
+  const [, m, d] = day.split('-');
+  return `${Number(m)} 月 ${Number(d)} 日 · 已收进相册`;
+}
 
-  useEffect(() => {
-    let alive = true;
-    const dest = `${FS.cacheDirectory}room-media-${mediaId}.jpg`;
-    (async () => {
-      try {
-        const info = await FS.getInfoAsync(dest);
-        if (!info.exists) {
-          await FS.downloadAsync(`${getBase()}/v1/media/${mediaId}`, dest, {
-            headers: getToken() ? { authorization: `Bearer ${getToken()}` } : {},
-          });
-        }
-        if (alive) setUri(dest);
-      } catch {
-        if (alive) setFailed(true);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [mediaId]);
+const sameLocalDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-  if (failed) {
-    return (
-      <View style={[st.img, st.imgFallback]}>
-        <Text style={st.imgFallbackTx}>图片加载失败</Text>
-      </View>
-    );
+/** 消息流时间标记：第一条、跨天、或间隔 >= 1 分钟时显示 */
+function timeSeparator(item: Row, prev?: Row): string {
+  const cur = item.createdAt ? new Date(item.createdAt) : new Date();
+  if (Number.isNaN(cur.getTime())) return '';
+  if (prev) {
+    const prevTime = prev.createdAt ? new Date(prev.createdAt) : null;
+    if (prevTime && !Number.isNaN(prevTime.getTime())
+      && sameLocalDay(cur, prevTime)
+      && cur.getTime() - prevTime.getTime() < 60_000) {
+      return '';
+    }
   }
-  if (!uri) {
-    return (
-      <View style={[st.img, st.imgFallback]}>
-        <Text style={st.imgFallbackTx}>图片加载中…</Text>
-      </View>
-    );
-  }
-  return <Image source={{ uri }} style={st.img} />;
+  const hm = cur.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  const now = new Date();
+  if (sameLocalDay(cur, now)) return hm;
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (sameLocalDay(cur, y)) return `昨天 ${hm}`;
+  return `${cur.getMonth() + 1} 月 ${cur.getDate()} 日 ${hm}`;
 }
 
 export function Room({ me }: { me: { id: string; name: string } }) {
   const nav = useNav();
-  const kbPad = useKeyboardPad();
 
   const [rows, setRows] = useState<Row[]>([]);
   const [text, setText] = useState('');
+  const [draftReady, setDraftReady] = useState(false);
   const [line, setLine] = useState('');
   const [door, setDoor] = useState<DoorState>('open');
   const [halfFrom, setHalfFrom] = useState<'open' | 'closed'>('open');
@@ -85,11 +72,34 @@ export function Room({ me }: { me: { id: string; name: string } }) {
   const [doorCard, setDoorCard] = useState(false);
   const [busyDoor, setBusyDoor] = useState(false);
   const [sendingImg, setSendingImg] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordBusy, setRecordBusy] = useState(false);
+  const micHeldRef = useRef(false);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [opened, setOpened] = useState(false);
   const [roomName, setRoomName] = useState('我们的房间');
+  const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const [live, setLive] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const listRef = useRef<FlatList<Row>>(null);
   const [kbOpen, setKbOpen] = useState(false);
+  const partnerName = members.find((m) => m.id !== me.id)?.name || '对方';
+  const kbPadRaw = useKeyboardPad();
+  const kbPad = Platform.OS === 'android' ? kbPadRaw : 0;
+
+  const scrollToBottom = useCallback((animated = false) => {
+    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated }));
+  }, []);
+
+  const onInputFocus = useCallback(() => {
+    // 第一次点输入框时，键盘/窗口尺寸变化晚于 focus 事件；多补几次，确保历史消息让位
+    scrollToBottom();
+    const t1 = setTimeout(() => scrollToBottom(), 80);
+    const t2 = setTimeout(() => scrollToBottom(), 260);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [scrollToBottom]);
 
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => setKbOpen(true));
@@ -100,12 +110,26 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     };
   }, []);
 
+  useEffect(() => {
+    let alive = true;
+    loadDraft(me.id).then((v) => {
+      if (!alive) return;
+      if (v) setText(v);
+      setDraftReady(true);
+    });
+    return () => { alive = false; };
+  }, [me.id]);
+
+  useEffect(() => {
+    if (draftReady) saveDraft(me.id, text);
+  }, [text, draftReady, me.id]);
+
   // 键盘弹起时列表往上浮：让最近的一条消息紧贴输入框上方，而不是被挡住
   useEffect(() => {
     if (!kbOpen) return;
-    const t = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 90);
-    return () => clearTimeout(t);
-  }, [kbOpen]);
+    const timers = [0, 80, 240].map((ms) => setTimeout(() => scrollToBottom(false), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [kbOpen, scrollToBottom]);
 
   const merge = useCallback((incoming: Msg[]) => {
     setRows((prev) => {
@@ -138,6 +162,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       try {
         const st = await api.state();
         if (st.room) setRoomName(st.room.name);
+        setMembers(st.members || []);
         // 门的唯一真源：进房先用服务端状态校准
         for (const d of st.doors || []) {
           if (d.by === me.id) {
@@ -153,11 +178,27 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     })();
   }, [refresh]);
 
+  // 标记/取消标记/留之后由 nav.bump 触发补拉，更新小点和引用状态
+  useEffect(() => {
+    if (nav.version > 0) refresh();
+  }, [nav.version, refresh]);
+
   useEffect(() => {
     const close = openStream(
       (ev) => {
         if (ev.type === 'hello') refresh();
-        else if (ev.type === 'message') merge([ev.message]);
+        else if (ev.type === 'message') {
+          merge([ev.message]);
+          if (ev.message.senderId !== me.id) {
+            const preview = ev.message.kind === 'image'
+              ? '[图片]'
+              : ev.message.kind === 'voice'
+                ? '[语音]'
+                : String(ev.message.body || '').slice(0, 28);
+            nav.say(`${partnerName}：${preview}`);
+            Vibration.vibrate(120);
+          }
+        }
         else if (ev.type === 'recall') setRows((p) => p.map((r) => (String(r.id) === String(ev.id) ? { ...r, body: null, recalledAt: 'now' } : r)));
         else if (ev.type === 'door') {
           const mine = ev.by === me.id;
@@ -172,6 +213,60 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     );
     return close;
   }, [merge, me.id]);
+
+  async function startRecording() {
+    if (recordBusy || recording) return;
+    setRecordBusy(true);
+    try {
+      const perm = await requestRecordingPermissionsAsync();
+      if (!perm.granted) {
+        nav.say('需要麦克风权限');
+        return;
+      }
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setRecording(true);
+      if (!micHeldRef.current) {
+        // 点得太快：onPressOut 已经先到，这里立刻收掉，避免一直录
+        setRecording(false);
+        await recorder.stop();
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      }
+    } catch {
+      nav.say('录音没起来');
+    } finally {
+      setRecordBusy(false);
+    }
+  }
+
+  async function stopRecording() {
+    if (!recording) return;
+    setRecording(false);
+    try {
+      const sec = Math.max(1, Math.min(60, Math.round(recorder.currentTime || 0)));
+      await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      const uri = recorder.uri;
+      if (!uri) throw new Error('no_uri');
+      const clientId = 'v-' + Date.now();
+      const temp = -Date.now();
+      setRows((p) => [...p, {
+        id: temp, seq: temp, kind: 'voice', body: null, voiceSec: sec, senderId: me.id,
+        pending: true, clientId,
+      } as Row]);
+      const media = await uploadVoice(uri, 'audio/mp4', sec);
+      setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, mediaId: media.id } : x)));
+      const r = await api.sendVoice(media.id, sec, clientId);
+      setRows((p) =>
+        p.filter((x) => x.clientId !== clientId).concat([r.message as Row]).sort((a, b) => Number(a.seq) - Number(b.seq))
+      );
+    } catch (e) {
+      const code = (e as ApiError).code;
+      setRows((p) => p.map((x) => (x.pending && x.kind === 'voice' ? { ...x, pending: false, failed: true } : x)));
+      nav.say('语音发送失败：' + (code || '网络'));
+    }
+  }
 
   async function pickImage() {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -197,6 +292,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       const mime = asset.mimeType
         || (name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
       const media = await uploadImage(asset.uri, mime);
+      setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, mediaId: media.id } : x)));
       const r = await api.sendImage(media.id, clientId);
       setRows((p) =>
         p.filter((x) => x.clientId !== clientId).concat([r.message as Row]).sort((a, b) => Number(a.seq) - Number(b.seq))
@@ -216,10 +312,21 @@ export function Room({ me }: { me: { id: string; name: string } }) {
     if (!v) return;
     const clientId = 'c-' + Date.now();
     const temp = -Date.now();
+    const reply = nav.replyTarget;
+    const quoteId = reply ? Number(reply.id) : null;
     setText('');
-    setRows((p) => [...p, { id: temp, seq: temp, kind: 'text', body: v, senderId: me.id, pending: true, clientId } as Row]);
+    setRows((p) => [
+      ...p,
+      {
+        id: temp, seq: temp, kind: 'text', body: v, senderId: me.id,
+        pending: true, clientId, quoteId: quoteId || undefined,
+        quote: reply ? { state: 'available', day: reply.day || null, kind: reply.kind, body: reply.body } : null,
+      } as Row,
+    ]);
     try {
-      const r = await api.send(v, clientId);
+      const r = await api.send(v, clientId, quoteId);
+      nav.setReplyTarget(null);
+      clearDraft(me.id);
       setRows((p) =>
         p.filter((x) => x.clientId !== clientId).concat([r.message as Row]).sort((a, b) => Number(a.seq) - Number(b.seq))
       );
@@ -227,6 +334,38 @@ export function Room({ me }: { me: { id: string; name: string } }) {
       const code = (e as ApiError).code;
       setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, pending: false, failed: true } : x)));
       if (code === 'door_closed') setDoor('closed');
+    }
+  }
+
+  async function retry(row: Row) {
+    const clientId = row.clientId;
+    if (!clientId || row.pending) return;
+    setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, pending: true, failed: false } : x)));
+    try {
+      let r;
+      if (row.kind === 'image') {
+        if (!row.mediaId) {
+          setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, pending: false, failed: true } : x)));
+          return nav.say('图片需要重新选择');
+        }
+        r = await api.sendImage(row.mediaId, clientId, row.quoteId);
+      } else if (row.kind === 'voice') {
+        if (!row.mediaId) {
+          setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, pending: false, failed: true } : x)));
+          return nav.say('语音需要重新录');
+        }
+        r = await api.sendVoice(row.mediaId, row.voiceSec || 1, clientId, row.quoteId);
+      } else {
+        r = await api.send(row.body || '', clientId, row.quoteId);
+      }
+      setRows((p) =>
+        p.filter((x) => x.clientId !== clientId).concat([r.message as Row]).sort((a, b) => Number(a.seq) - Number(b.seq))
+      );
+    } catch (e) {
+      const code = (e as ApiError).code;
+      setRows((p) => p.map((x) => (x.clientId === clientId ? { ...x, pending: false, failed: true } : x)));
+      if (code === 'door_closed') setDoor('closed');
+      nav.say('还是没发出去：' + (code || '网络'));
     }
   }
 
@@ -303,9 +442,8 @@ export function Room({ me }: { me: { id: string; name: string } }) {
 
       {theirDoor === 'closed' ? (
         <View style={st.strip}>
-          <Text style={st.stripT}>对方关着门</Text>
+          <Text style={st.stripT}>{partnerName}关着门</Text>
           {theirLine ? <Text style={st.stripQ}>{theirLine}</Text> : null}
-          <Text style={st.stripH}>你的消息会在对方开门时出现</Text>
         </View>
       ) : null}
 
@@ -316,33 +454,63 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         data={opened ? [] : rows}
         keyExtractor={(r) => String(r.seq)}
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
-        renderItem={({ item }) => {
+        onLayout={() => { if (kbOpen) scrollToBottom(false); }}
+        keyboardShouldPersistTaps="handled"
+        renderItem={({ item, index }) => {
           const mine = item.senderId === me.id;
+          const time = timeSeparator(item, rows[index - 1]);
           return (
-            <Pressable
-              onLongPress={() => nav.open('actions')}
-              delayLongPress={420}
-              style={[st.row, mine ? { alignSelf: 'flex-end', alignItems: 'flex-end' } : { alignSelf: 'flex-start' }]}
-            >
+            <>
+              {time ? <Text style={st.timeSep}>{time}</Text> : null}
+              <Pressable
+                onLongPress={() => nav.open('actions', item)}
+                delayLongPress={420}
+                style={[st.row, mine ? { alignSelf: 'flex-end', alignItems: 'flex-end' } : { alignSelf: 'flex-start' }]}
+              >
+              {item.quote ? (
+                <View style={st.quoteBlock}>
+                  <Text style={st.quoteBlockText} numberOfLines={2}>
+                    {item.quote.state === 'recalled'
+                      ? '原消息已撤回'
+                      : item.quote.state === 'archived'
+                        ? `${quoteDayLabel(item.quote.day)}`
+                        : item.quote.kind === 'image'
+                          ? '图片'
+                          : item.quote.kind === 'voice'
+                            ? '语音'
+                            : item.quote.body || ''}
+                  </Text>
+                </View>
+              ) : null}
               {item.kind === 'image' ? (
                 item.mediaId ? (
-                  <MediaImage mediaId={item.mediaId} />
+                  <MediaImage mediaId={item.mediaId} style={st.img} />
                 ) : (
                   <View style={[st.img, st.imgPlaceholder]}>
                     <Text style={st.imgFallbackTx}>{item.pending ? '发送中…' : '图片'}</Text>
                   </View>
                 )
+              ) : item.kind === 'voice' ? (
+                <View style={[st.bubble, mine ? st.bubbleMine : st.bubbleTheirs]}>
+                  <VoiceBubble mediaId={item.mediaId} voiceSec={item.voiceSec} mine={mine} />
+                </View>
               ) : (
                 <View style={[st.bubble, mine ? st.bubbleMine : st.bubbleTheirs]}>
                   {item.kind === 'card' ? <Text style={st.cardTag}>卡片</Text> : null}
                   <Text style={[st.msgTx, mine && { color: C.white }]}>
-                    {item.recalledAt ? '已撤回' : item.kind === 'voice' ? '0:12' : item.body}
+                    {item.recalledAt ? '已撤回' : item.body}
                   </Text>
                 </View>
               )}
               {item.pending && item.kind !== 'image' ? <Text style={st.meta}>发送中</Text> : null}
-              {item.failed ? <Text style={[st.meta, { color: C.rust }]}>发送失败 · 重发</Text> : null}
-            </Pressable>
+              {item.failed ? (
+                <Pressable onPress={() => retry(item)} hitSlop={8}>
+                  <Text style={[st.meta, { color: C.rust }]}>发送失败 · 重发</Text>
+                </Pressable>
+              ) : null}
+              {item.marked ? <View style={st.markDot} /> : null}
+              </Pressable>
+            </>
           );
         }}
       />
@@ -353,14 +521,39 @@ export function Room({ me }: { me: { id: string; name: string } }) {
           <View style={st.handleWrap} {...pan.panHandlers}>
             <Pressable onPress={() => { setHalfFrom('open'); setDoor('half'); }} hitSlop={16} style={st.handle} />
           </View>
+          {nav.replyTarget ? (
+            <View style={st.quoteBar}>
+              <Text style={st.quoteBarText} numberOfLines={1}>
+                {nav.replyTarget.senderId === me.id ? me.name : partnerName}：
+                {nav.replyTarget.kind === 'image'
+                  ? '图片'
+                  : nav.replyTarget.kind === 'voice'
+                    ? '语音'
+                    : nav.replyTarget.body || ''}
+              </Text>
+              <Pressable onPress={() => nav.setReplyTarget(null)} hitSlop={10}>
+                <Text style={st.quoteBarClose}>×</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <View style={st.composerRow}>
             <Pressable style={st.iconBtnSm} onPress={pickImage} disabled={sendingImg} accessibilityLabel="发图片">
               <Ionicons name="image-outline" size={23} color={sendingImg ? C.line : C.ink3} />
+            </Pressable>
+            <Pressable
+              style={st.iconBtnSm}
+              onPressIn={() => { micHeldRef.current = true; startRecording(); }}
+              onPressOut={() => { micHeldRef.current = false; stopRecording(); }}
+              disabled={recordBusy}
+              accessibilityLabel={recording ? '松开发送语音' : '按住录音'}
+            >
+              <Ionicons name={recording ? 'stop' : 'mic-outline'} size={23} color={recording ? C.rust : recordBusy ? C.line : C.ink3} />
             </Pressable>
             <TextInput
               style={st.input}
               value={text}
               onChangeText={setText}
+              onFocus={onInputFocus}
               placeholder="说点什么"
               placeholderTextColor={C.ink3}
               multiline
@@ -377,7 +570,7 @@ export function Room({ me }: { me: { id: string; name: string } }) {
         <View style={st.openedLayer}>
           <View style={st.aiChip}>
             <Text style={st.aiTag}>AI</Text>
-            <Text style={st.aiTx}>这一天快结束了，有什么想跟 TA 说的？</Text>
+            <Text style={st.aiTx}>这一天快结束了，有什么想跟{partnerName}说的？</Text>
           </View>
           <TextInput
             style={st.cardInput}
@@ -435,7 +628,6 @@ export function Room({ me }: { me: { id: string; name: string } }) {
               autoFocus
               returnKeyType="done"
             />
-            <Text style={st.halfHint}>关门之后，对方发不进来消息</Text>
             <View style={st.halfActions}>
               <Pressable
                 onPress={() => { setLine(''); setDoor(halfFrom); }}
@@ -466,6 +658,7 @@ const st = StyleSheet.create({
   stripQ: { marginTop: 6, fontSize: 15, color: C.ink },
   stripH: { marginTop: 6, fontSize: 11, color: C.ink3 },
   row: { marginVertical: 4, maxWidth: '78%' },
+  timeSep: { alignSelf: 'center', fontSize: 10.5, color: C.ink3, marginTop: 8, marginBottom: 8 },
   bubble: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: R.lg },
   bubbleMine: { backgroundColor: C.dark },
   bubbleTheirs: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
@@ -602,4 +795,19 @@ const st = StyleSheet.create({
     backgroundColor: C.card,
   },
   halfBtn: { fontSize: 15, color: C.ink2 },
+  quoteBar: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    marginHorizontal: 16, marginBottom: 6, paddingHorizontal: 10, paddingVertical: 7,
+    borderLeftWidth: 2, borderLeftColor: C.rust, backgroundColor: C.soft, borderRadius: 6,
+  },
+  quoteBarText: { flex: 1, fontSize: 12, color: C.ink2 },
+  quoteBarClose: { fontSize: 16, color: C.ink3 },
+  quoteBlock: {
+    maxWidth: '88%', marginBottom: 4, paddingHorizontal: 9, paddingVertical: 5,
+    borderLeftWidth: 2, borderLeftColor: C.rust, backgroundColor: C.soft, borderRadius: 6,
+  },
+  quoteBlockText: { fontSize: 11.5, lineHeight: 17, color: C.ink2 },
+  markDot: {
+    width: 6, height: 6, borderRadius: 3, backgroundColor: C.rust, marginTop: 4,
+  },
 });

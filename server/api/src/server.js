@@ -2,9 +2,10 @@
 // 只做骨架：注册 / 登录 / 进房 / 发消息 / 补拉 / 对齐 / 门 / 留 / 此刻。
 // 没做的：AI 推送、导出、特别记忆的 App 入口。
 import http from 'node:http';
+import sharp from 'sharp';
 import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createMemoryRepo } from './store-memory.js';
-import { syncDayCards, finalCardText } from './cards.js';
+import { sweepDayCards } from './cards.js';
 import { writeCard } from './card-writer.js';
 import * as D from './domain.js';
 
@@ -104,6 +105,90 @@ function json(res, status, body) {
   res.end(data);
 }
 const fail = (res, status, code, message) => json(res, status, { error: { code, message } });
+
+/** 把引用解析成前端能直接画的状态；只查当前用户可见的消息 */
+async function attachQuotes(repo, items) {
+  const ids = [...new Set((items || []).map((m) => m && m.quoteId).filter(Boolean))];
+  const quoted = new Map();
+  await Promise.all(ids.map(async (id) => {
+    const q = await repo.findMessage(id);
+    if (q) quoted.set(String(id), q);
+  }));
+  return (items || []).map((m) => {
+    if (!m) return m;
+    const dayValue = m.day ? D.toYmd(m.day) : m.day;
+    const quoteDayValue = m.quoteDay ? D.toYmd(m.quoteDay) : m.quoteDay;
+    const normalized = { ...m, day: dayValue, quoteDay: quoteDayValue };
+    const q = m.quoteId ? quoted.get(String(m.quoteId)) : null;
+    const day = quoteDayValue || (q && q.day ? D.toYmd(q.day) : null);
+    if (!m.quoteId && !day) return normalized;
+    let state = 'available';
+    if (q && q.recalledAt) state = 'recalled';
+    else if (!q || q.anchorSeq != null) state = 'archived';
+    return {
+      ...normalized,
+      quote: {
+        state,
+        day: day || null,
+        kind: q ? q.kind : null,
+        body: state === 'available' && q ? q.body : null,
+      },
+    };
+  });
+}
+
+/** 给一批消息补上「我有没有标特别记忆」，只查当前用户 */
+async function attachMarks(repo, roomId, userId, items) {
+  const marks = await repo.marksForUser(roomId, userId);
+  const byMessage = new Map(marks.map((m) => [String(m.messageId), m.id]));
+  return (items || []).map((m) => {
+    const markId = byMessage.get(String(m.id)) || null;
+    return { ...m, marked: !!markId, markId };
+  });
+}
+
+/** 发 Expo Push；没有 token 就静默跳过 */
+async function sendExpoPush(tokens, payload) {
+  if (!tokens || !tokens.length) return;
+  await fetch('https://exp.host/--/api/v2/push/send', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(tokens.map((to) => ({ to, sound: 'default', ...payload }))),
+  });
+}
+
+/** 给房间里的另一个人发新消息通知；偏好/免打扰/关门都在这里挡 */
+async function notifyPartner(repo, sender, text, kind) {
+  const members = await repo.members(sender.roomId);
+  const doors = await repo.openDoors(sender.roomId);
+  const hour = new Date().getHours();
+  for (const other of members) {
+    if (String(other.id) === String(sender.id)) continue;
+    if (doors.some((d) => d.byUser === other.id)) continue;
+    const prefs = await repo.getNotificationPrefs(other.id);
+    if (prefs.newMessage === false) continue;
+    if (prefs.quietTonight && hour < 8) continue;
+    const tokens = await repo.pushTokensOfUser(other.id);
+    if (!tokens.length) continue;
+    const body = prefs.lockScreen
+      ? (kind === 'text' ? String(text || '').slice(0, 80) : kind === 'image' ? '[图片]' : '[语音]')
+      : '发来一条消息';
+    sendExpoPush(tokens, { title: sender.username, body, data: { type: 'message', roomId: sender.roomId } })
+      .catch(() => {});
+  }
+}
+
+/** 2026-12 → [2026-12-01, 2027-01-01) */
+function monthRange(month) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(month || ''));
+  if (!m) return null;
+  const year = Number(m[1]);
+  const mon = Number(m[2]);
+  if (mon < 1 || mon > 12) return null;
+  const start = `${m[1]}-${m[2]}-01`;
+  const end = new Date(Date.UTC(year, mon, 1)).toISOString().slice(0, 10);
+  return { start, end };
+}
 
 // 请求体上限：这些接口的正文最大也就几 KB，64KB 足够；再大就该 413，不该整个读进内存
 const MAX_BODY_BYTES = 64 * 1024;
@@ -417,6 +502,17 @@ async function main() {
     return json(res, 200, { ok: true });
   }, { allowMustChange: true }));
 
+  on('PATCH', '/v1/auth/name', guard(async (req, res, { user }) => {
+    const b = await body(req);
+    if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    if (!D.validUserName(name) || !D.visibleText(name) || D.hasControlChars(name)) {
+      return fail(res, 422, 'bad_name', '名字 1–5 字');
+    }
+    const u = await repo.setUserName(user.id, name);
+    return json(res, 200, { user: { id: u.id, name: u.username } });
+  }));
+
   // 换手机号：密码 + 新号；旧号立刻释放
   on('POST', '/v1/auth/phone', guard(async (req, res, { user }) => {
     const b = await body(req);
@@ -498,7 +594,7 @@ async function main() {
         : null,
     };
     if (!user.roomId) {
-      return json(res, 200, { today, room: null, me: { id: user.id, name: user.username }, members: [], account });
+      return json(res, 200, { today, room: null, me: { id: user.id, name: user.username, phone: user.phone, joinedAt: user.createdAt }, members: [], account });
     }
     const room = await repo.getRoom(user.roomId);
     const members = await repo.members(user.roomId);
@@ -506,8 +602,8 @@ async function main() {
     return json(res, 200, {
       today,
       room: { id: room.id, name: room.name, joinCode: room.joinCode, seq: room.seqCounter },
-      me: { id: user.id, name: user.username, slot: user.slot },
-      members,
+      me: { id: user.id, name: user.username, slot: user.slot, phone: user.phone, joinedAt: user.createdAt },
+      members: members.map((m) => ({ id: m.id, name: m.username, slot: m.slot })),
       account,
       doors: doors.map((d) => ({ by: d.byUser, line: d.line })),
     });
@@ -516,7 +612,6 @@ async function main() {
   on('POST', '/v1/room/join', guard(async (req, res, { user }) => {
     const b = await body(req);
     if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
-    if (user.roomId) return fail(res, 409, 'already_in_room', '你已经在一间房里');
     const limit = limiter(`join:${user.id}`, JOIN_LIMIT);
     const wait = limit.blocked();
     if (wait) {
@@ -537,9 +632,20 @@ async function main() {
       limit.fail();
       return fail(res, 409, 'room_full', '这个房间已经满了');
     }
+    // 自己刚注册时自动建的空房：允许退出后加入对方；有内容则必须先处理原房间
+    if (user.roomId) {
+      if (String(user.roomId) === String(room.id)) {
+        return fail(res, 409, 'already_in_room', '你已经在房间');
+      }
+      const left = await repo.leaveEmptyRoom(user.id, user.roomId);
+      if (!left) {
+        limit.fail();
+        return fail(res, 409, 'already_in_room', '你现在的房间已经有内容，先离开才能加入');
+      }
+    }
     limit.reset();
     const slot = members.some((m) => m.slot === 1) ? 2 : 1;
-    const wantedRaw = typeof b.name === 'string' ? b.name.trim() : '';
+    const wantedRaw = typeof b.name === 'string' ? b.name.trim() : (user.username || '');
     if (wantedRaw && (!D.validUserName(wantedRaw) || !D.visibleText(wantedRaw) || D.hasControlChars(wantedRaw))) {
       return fail(res, 422, 'bad_name', '名字 1–5 字');
     }
@@ -654,12 +760,28 @@ async function main() {
       return Number.isFinite(v) ? v : null;
     };
 
+    let thumbBytes = null;
+    if (kind === 'image') {
+      try {
+        thumbBytes = await sharp(bytes)
+          .rotate()
+          .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
+          .jpeg({ quality: 80 })
+          .toBuffer();
+      } catch {
+        // 缩略图失败不影响原图上传
+      }
+    }
+
     const media = await repo.saveMedia({
       roomId: user.roomId,
       kind,
       contentType: ctype,
       ext,
       bytes,
+      thumbBytes,
+      thumbExt: thumbBytes ? 'jpg' : null,
+      thumbContentType: thumbBytes ? 'image/jpeg' : null,
       width: kind === 'image' ? num('width') : null,
       height: kind === 'image' ? num('height') : null,
       place: url.searchParams.get('place') || null,
@@ -681,6 +803,7 @@ async function main() {
   // 取图 / 取语音：鉴权按「调用者能看到的那条消息」判，不看 media 本身——
   // 否则关门期间拿到 media id 就能把图取走（DATA-MODEL 3.3 的口径）
   on('GET', '/v1/media/:id', guard(async (req, res, { user, params }) => {
+    const url = new URL(req.url, 'http://x');
     const id = params.id;
     if (!D.validUuid(id)) return fail(res, 404, 'no_media', '没有这个文件');
     const media = await repo.getMedia(id);
@@ -694,13 +817,16 @@ async function main() {
       if (doors.some((d) => d.byUser === user.id)) return fail(res, 403, 'door_closed', '关着门看不到');
     }
 
+    const useThumb = url.searchParams.get('thumb') === '1' && media.thumbBytes;
+    const bytes = useThumb ? media.thumbBytes : media.bytes;
+    const type = useThumb ? 'image/jpeg' : D.typeFromExt(media.ext);
     res.writeHead(200, {
-      'content-type': D.typeFromExt(media.ext),
-      'content-length': media.bytes.length,
+      'content-type': type,
+      'content-length': bytes.length,
       'cache-control': 'private, max-age=86400',
       ...CORS,
     });
-    return res.end(media.bytes);
+    return res.end(bytes);
   }));
 
   // ---- 消息 ----
@@ -736,16 +862,18 @@ async function main() {
     }
 
     const dup = await repo.findByClientId(user.roomId, user.id, b.clientId);
-    if (dup) return json(res, 200, { message: dup, duplicated: true });
+    if (dup) return json(res, 200, { message: (await attachQuotes(repo, [dup]))[0], duplicated: true });
 
     // 引用：必须在这间房、且没被撤回；指向空气的 quoteId 不许进库（PG 外键会 500）
     if (!D.validQuoteId(b.quoteId)) return fail(res, 422, 'bad_quote', '引用不合法');
     let quoteId = null;
+    let quoteDay = null;
     if (b.quoteId !== undefined && b.quoteId !== null) {
       quoteId = Number(b.quoteId);
       const quoted = await repo.findMessage(quoteId);
       if (!quoted || quoted.roomId !== user.roomId) return fail(res, 422, 'bad_quote', '引用的消息不在这间房');
       if (quoted.recalledAt) return fail(res, 409, 'quote_recalled', '引用的消息已经撤回');
+      quoteDay = quoted.day ? D.toYmd(quoted.day) : null;
     }
 
     const today = D.todayIn(TZ);
@@ -753,10 +881,12 @@ async function main() {
     const seq = await repo.nextSeq(user.roomId);
     const msg = await repo.insertMessage({
       roomId: user.roomId, dayId: day.id, seq, senderId: user.id, kind,
-      body: text, mediaId, voiceSec, clientId: b.clientId, quoteId,
+      body: text, mediaId, voiceSec, clientId: b.clientId, quoteId, quoteDay,
     });
-    broadcast(user.roomId, { type: 'message', message: msg }, { except: user.id });
-    return json(res, 201, { message: msg });
+    const message = (await attachQuotes(repo, [msg]))[0];
+    broadcast(user.roomId, { type: 'message', message }, { except: user.id });
+    notifyPartner(repo, user, text, kind).catch(() => {});
+    return json(res, 201, { message });
   }));
 
   on('GET', '/v1/feed', guard(async (req, res, { user }) => {
@@ -774,7 +904,9 @@ async function main() {
       return json(res, 200, { items: [], maxSeq: after, door: 'closed' });
     }
     const limit = 200;
-    const items = await repo.listMessages(user.roomId, after, limit);
+    let items = await repo.listMessages(user.roomId, after, limit);
+    items = await attachQuotes(repo, items);
+    items = await attachMarks(repo, user.roomId, user.id, items);
     const maxSeq = items.length ? items[items.length - 1].seq : after;
     await repo.touchSeen(user.id, maxSeq);
     return json(res, 200, { items, maxSeq, hasMore: items.length === limit });
@@ -835,6 +967,107 @@ async function main() {
     broadcast(user.roomId, { type: 'message', message: msg }, { except: user.id });
     broadcast(user.roomId, { type: 'door', state: 'open', by: user.id }, { except: user.id, skipClosed: false });
     return json(res, 201, { message: msg, opened: !!opened });
+  }));
+
+  // ---- 通知偏好（推送通道还没接） ----
+  on('GET', '/v1/notifications/prefs', guard(async (req, res, { user }) => {
+    return json(res, 200, { prefs: await repo.getNotificationPrefs(user.id) });
+  }));
+
+  on('PUT', '/v1/notifications/prefs', guard(async (req, res, { user }) => {
+    const b = await body(req);
+    if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
+    const prefs = {
+      newMessage: !!b.newMessage,
+      lockScreen: !!b.lockScreen,
+      quietTonight: !!b.quietTonight,
+    };
+    await repo.setNotificationPrefs(user.id, prefs);
+    return json(res, 200, { prefs });
+  }));
+
+  on('POST', '/v1/push/token', guard(async (req, res, { user }) => {
+    const b = await body(req);
+    if (!b) return fail(res, 400, 'bad_json', '请求体不是 JSON');
+    const token = typeof b.token === 'string' ? b.token.trim() : '';
+    if (token.length < 10 || token.length > 255) return fail(res, 422, 'bad_token', '推送 token 不合法');
+    await repo.savePushToken(user.id, token, typeof b.platform === 'string' ? b.platform.slice(0, 16) : null);
+    return json(res, 200, { ok: true });
+  }));
+
+  // ---- 导出 ----
+  on('GET', '/v1/export', guard(async (req, res, { user }) => {
+    if (!user.roomId) return fail(res, 409, 'no_room', '还没有房间');
+    const url = new URL(req.url, 'http://x');
+    const range = String(url.searchParams.get('range') || 'all');
+    if (!['all', '30', '7'].includes(range)) return fail(res, 422, 'bad_range', 'range 要是 all / 30 / 7');
+    const today = D.todayIn(TZ);
+    const cutoff = range === 'all' ? null : D.dateMinusDays(today, range === '7' ? 6 : 29);
+    const room = await repo.getRoom(user.roomId);
+    const members = await repo.members(user.roomId);
+    const days = (await repo.daysOf(user.roomId)).filter((d) => !cutoff || D.toYmd(d.day) >= cutoff);
+    const lines = [
+      `房间：${room.name}`,
+      `成员：${members.map((m) => m.username).join(' / ')}`,
+      `导出时间：${new Date().toISOString().slice(0, 10)}`,
+      '',
+    ];
+    for (const day of days) {
+      const cards = await repo.cardsOf(day.id);
+      const mine = cards.filter((c) => c.forUser === user.id);
+      const card = mine.sort((a, b) => a.rev - b.rev)[0] || cards[0];
+      if (!card || !card.text) continue;
+      const moments = await repo.momentsOf(day.id);
+      lines.push(`## ${D.toYmd(day.day)}`);
+      lines.push(card.text);
+      for (const m of moments) {
+        const who = members.find((u) => u.id === m.userId);
+        lines.push(`此刻（${who ? who.username : '我'}）：${m.text}`);
+      }
+      lines.push('');
+    }
+    const text = lines.join('\n').trim() + '\n';
+    res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'content-disposition': `attachment; filename="room-${today}.txt"`,
+      'content-length': Buffer.byteLength(text),
+      ...CORS,
+    });
+    return res.end(text);
+  }));
+
+  // ---- 相册 ----
+  on('GET', '/v1/album', guard(async (req, res, { user }) => {
+    if (!user.roomId) return json(res, 200, { month: null, days: [] });
+    const url = new URL(req.url, 'http://x');
+    const today = D.todayIn(TZ);
+    const month = url.searchParams.get('month') || today.slice(0, 7);
+    const range = monthRange(month);
+    if (!range || !D.validDate(range.start)) return fail(res, 422, 'bad_month', 'month 要是 YYYY-MM');
+    const days = await repo.daysInMonth(user.roomId, range.start, range.end);
+    const out = [];
+    for (const d of days) {
+      const date = D.toYmd(d.day);
+      const [cards, keeps] = await Promise.all([repo.cardsOf(d.id), repo.keepsOf(d.id)]);
+      const mine = cards.find((c) => String(c.forUser) === String(user.id));
+      const keptByMe = keeps.some((k) => String(k.userId) === String(user.id));
+      const age = D.ageDays(date, today);
+      out.push({
+        date,
+        age,
+        hasCard: !!mine,
+        cardRev: mine ? Number(mine.rev) : null,
+        cardStatus: mine ? mine.status || 'ok' : null,
+        photoCount: mine && Array.isArray(mine.photos) ? mine.photos.length : 0,
+        coverMediaId: mine && Array.isArray(mine.photos) && mine.photos[0] ? mine.photos[0].mediaId : null,
+        kept: keeps.length > 0,
+        keptByMe,
+        canKeep: D.canKeep(age) && !keptByMe,
+        canUnkeep: D.canUnkeep(age) && keptByMe,
+        closed: d.anchorSeq != null,
+      });
+    }
+    return json(res, 200, { month, days: out });
   }));
 
   // ---- 一天 ----
@@ -949,9 +1182,19 @@ async function main() {
     const day = await repo.getDay(user.roomId, date);
     if (!day) return fail(res, 404, 'no_day', '没有这一天');
     const keeps = await repo.keepsOf(day.id);
-    if (!keeps.length) return fail(res, 409, 'not_kept', '这一天没有留过');
-    const msgs = await repo.messagesOfDay(day.id);
-    return json(res, 200, { date, items: msgs.filter((m) => m.kind !== 'card') });
+    const myMarks = await repo.marksOf(day.id, user.id);
+    // 留过能看全部原文；只标了特别记忆只能看自己标过的内容（不暴露给对方）
+    if (!keeps.length && !myMarks.length) return fail(res, 409, 'not_kept', '这一天没有留过');
+    const kept = keeps.length > 0;
+    let messages = await repo.messagesOfDay(day.id);
+    if (!kept) {
+      const markedIds = new Set(myMarks.map((m) => (m.messageId == null ? '' : String(m.messageId))).filter(Boolean));
+      messages = messages.filter((m) => markedIds.has(String(m.id)));
+    }
+    let items = messages.filter((m) => m.kind !== 'card');
+    items = await attachQuotes(repo, items);
+    items = await attachMarks(repo, user.roomId, user.id, items);
+    return json(res, 200, { date, scope: kept ? 'kept' : 'marks', items });
   }));
 
   on('POST', '/v1/days/:date/keep', guard(async (req, res, { user, params }) => {
@@ -1077,12 +1320,13 @@ async function main() {
 
         // 该不该在这一轮定型：只有真的要删原文时才写 rev21
         const final = age >= 21 && !kept && PURGE_ENABLED;
-        const res = await syncDayCards(repo, {
+        const res = await sweepDayCards(repo, {
           day: { ...d, day },
           age,
           today,
           users,
           final,
+          budget,
           write: (args) => {
             const started = Date.now();
             return writeCard({ ...args, budget }).then((r) => {
@@ -1093,14 +1337,10 @@ async function main() {
             });
           },
         });
-        added += res.created.length;
-        upgraded += res.upgraded.length;
+        added += res.sync.created.length;
+        upgraded += res.sync.upgraded.length;
 
-        if (final && !res.finalized) {
-          const messages = await repo.messagesOfDay(d.id);
-          const r = await repo.purgeDay(d.id, finalCardText(day, messages));
-          if (r && r.purged) console.log(`[api] 已清理 ${day}`);
-        }
+        if (res.purged && res.purged.purged) console.log(`[api] 已清理 ${day}`);
       }
 
       if (added || upgraded) console.log(`[api] 每日卡：新增 ${added}，升级 ${upgraded}`);

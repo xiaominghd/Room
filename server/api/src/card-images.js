@@ -4,14 +4,13 @@
 //   - 只取 kind=image、未撤回、有 mediaId 的消息
 //   - 相邻消息间隔 > 30 分钟算一个新会话（一天通常 2–4 段）
 //   - 同一会话里连拍（间隔 ≤ 2 分钟）合成一个簇，只留第一张
-//   - 先按会话轮转（每会话最多 2 张），不够 max 再按分数补齐
+//   - 有文字：每会话最多 2 张，不够 max 再按分数补齐；只有图片：每会话只取 1 张
 //   - 排序后按时间升序编号，返回 [{ mediaId, order }]
 //
-// 特别记忆图（day_marks.media_id）暂时不进普通候选：标记接口还没做，
-// 这里留一个 markIds 参数，接口做好后直接传进来即可。
+// 特别记忆不进卡，也不参与选图；标记只在原文页打点。
 //
 // 读字节时的限制（防止请求体超限）：
-//   - 最多 CARD_MAX_IMAGES 张（默认 6），单张 8MiB、总量 24MiB
+//   - 最多 CARD_MAX_IMAGES 张（默认 6），单张 4MiB、总量 8MiB
 //   - detail=low：判断「画面里有什么」够用，token 更省
 //   - 读不到文件就跳过，不让一张坏图拖垮整张卡
 
@@ -26,8 +25,9 @@ const MIME = {
 };
 
 const MAX_IMAGES = Number(process.env.CARD_MAX_IMAGES || 6);
-const MAX_ONE_BYTES = Number(process.env.CARD_IMAGE_MAX_BYTES || 8 * 1024 * 1024);
-const MAX_TOTAL_BYTES = Number(process.env.CARD_IMAGES_TOTAL_BYTES || 24 * 1024 * 1024);
+const MAX_ONE_BYTES = Number(process.env.CARD_IMAGE_MAX_BYTES || 4 * 1024 * 1024);
+// base64 会再放大约 1.33 倍；总量压到 8MiB，避免一次请求把模型接口打爆
+const MAX_TOTAL_BYTES = Number(process.env.CARD_IMAGES_TOTAL_BYTES || 8 * 1024 * 1024);
 
 const SESSION_GAP_MS = 30 * 60 * 1000;
 const BURST_GAP_MS = 2 * 60 * 1000;
@@ -112,7 +112,10 @@ export function pickDayPhotos(messages, { max = MAX_IMAGES, markIds = [] } = {})
   const picked = marked.map((c) => c.mediaId);
   const taken = new Set(picked);
 
-  // 4) 普通图：按会话轮转，每会话最多 2 张
+  // 4) 普通图：按会话轮转。有文字时每会话最多 2 张；
+  //    只有图片的一天每会话只取 1 张（CARD-ALGORITHM §3），不拿补齐把同一会话的连拍又拉回来。
+  const hasText = list.some((m) => m && !m.recalledAt && m.kind === 'text' && String(m.body || '').trim());
+  const perSession = hasText ? PER_SESSION : 1;
   const bySession = new Map();
   for (const c of normal) {
     if (!bySession.has(c.session)) bySession.set(c.session, []);
@@ -120,15 +123,15 @@ export function pickDayPhotos(messages, { max = MAX_IMAGES, markIds = [] } = {})
   }
   for (const arr of bySession.values()) arr.sort((a, b) => b.rank - a.rank || a.seq - b.seq);
   const sessionOrder = [...bySession.keys()].sort((a, b) => a - b);
-  for (let round = 0; round < PER_SESSION && picked.length < cap; round += 1) {
+  for (let round = 0; round < perSession && picked.length < cap; round += 1) {
     for (const s of sessionOrder) {
       if (picked.length >= cap) break;
       const c = bySession.get(s)[round];
       if (c && !taken.has(c.mediaId)) { taken.add(c.mediaId); picked.push(c.mediaId); }
     }
   }
-  // 5) 还没到 cap：按分数补齐（一天只有一个会话时，轮转只给 2 张）
-  if (picked.length < cap) {
+  // 5) 有文字的日子还没到 cap：按分数补齐（一天只有一个会话时，轮转只给 2 张）
+  if (hasText && picked.length < cap) {
     const rest = normal
       .filter((c) => !taken.has(c.mediaId))
       .sort((a, b) => b.rank - a.rank || a.seq - b.seq);

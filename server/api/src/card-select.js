@@ -68,28 +68,91 @@ export function contentUnits(messages) {
 /**
  * 选句。返回按 seq 升序的消息数组。
  * maxChars 是给模型的字符预算（不是卡的字数）。
+ * 有时间戳时按凌晨/上午/下午/晚上分四段，每段至少保留首尾各一句；
+ * 没有时间戳（测试/旧数据）时退回全局按分数选。
  */
 export function selectForCard(messages, userId, maxChars = 800) {
   const texts = (Array.isArray(messages) ? messages : [])
     .filter((m) => m && !m.recalledAt && m.kind === 'text' && String(m.body || '').trim())
-    .map((m) => ({ ...m, _score: scoreMessage(m) }))
-    .sort((a, b) => b._score - a._score || Number(a.seq) - Number(b.seq));
+    .map((m) => ({ ...m, _score: scoreMessage(m) }));
+
+  const timeMs = (m) => {
+    const raw = m && (m.createdAt || m.created_at);
+    if (!raw) return NaN;
+    const t = new Date(raw).getTime();
+    return Number.isFinite(t) ? t : NaN;
+  };
+  const fmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: process.env.ROOM_TZ || 'Asia/Shanghai',
+    hour: '2-digit',
+    hour12: false,
+  });
+  const bucketOf = (m) => {
+    const h = Number(fmt.format(new Date(timeMs(m)))) % 24;
+    if (h < 6) return 0;
+    if (h < 12) return 1;
+    if (h < 18) return 2;
+    return 3;
+  };
 
   const picked = [];
   let used = 0;
-  for (const m of texts) {
-    if (m._score <= 0) continue; // 「好」「嗯」这种不占预算
+  const seen = new Set();
+  const tryAdd = (m) => {
+    if (!m || seen.has(m)) return;
+    if (m._score <= 0) return;
     const text = String(m.body).trim();
-    if (used + text.length > maxChars) continue;
-    if (picked.some((p) => similarity(p.body, text) >= 0.55)) continue;
+    if (used + text.length > maxChars) return;
+    if (picked.some((p) => similarity(p.body, text) >= 0.55)) return;
+    seen.add(m);
     picked.push(m);
     used += text.length;
+  };
+
+  const timed = texts.filter((m) => Number.isFinite(timeMs(m)));
+  if (!timed.length) {
+    for (const m of [...texts].sort((a, b) => b._score - a._score || Number(a.seq) - Number(b.seq))) tryAdd(m);
+  } else {
+    const buckets = [[], [], [], []];
+    const untimed = [];
+    for (const m of texts) {
+      if (Number.isFinite(timeMs(m))) buckets[bucketOf(m)].push(m);
+      else untimed.push(m);
+    }
+    // 每段首尾各留一句：避免某一时段刷屏把另一时段整段挤掉
+    for (const b of buckets) {
+      const ordered = b.slice().sort((a, c) => Number(a.seq) - Number(c.seq));
+      if (!ordered.length) continue;
+      tryAdd(ordered[0]);
+      if (ordered.length > 1) tryAdd(ordered[ordered.length - 1]);
+    }
+    // 剩下的按分数补；没时间戳的也放进来
+    const rest = [...timed.filter((m) => !seen.has(m)), ...untimed]
+      .sort((a, b) => b._score - a._score || Number(a.seq) - Number(b.seq));
+    for (const m of rest) tryAdd(m);
   }
+
+  // 双方等权：某一方被完全挤掉时，补他分最高的一句（预算允许的话）
+  const senders = [...new Set(texts.map((m) => String(m.senderId)))];
+  if (senders.length > 1) {
+    const pickedSenders = new Set(picked.map((m) => String(m.senderId)));
+    for (const sender of senders) {
+      if (pickedSenders.has(sender)) continue;
+      const candidate = texts
+        .filter((m) => String(m.senderId) === sender && !seen.has(m) && m._score > 0)
+        .sort((a, b) => b._score - a._score || Number(a.seq) - Number(b.seq))[0];
+      if (candidate) tryAdd(candidate);
+    }
+  }
+
   // 一天只有「晚安」这种话时不能返回空：那也是一天的内容（标准：一句晚安也能是一张卡）。
-  // 兜底只放一句，且仍然受预算约束。
+  // 只有两条的极短日子把两条都留下，避免「晚安 / 睡了」只剩一句。
   if (!picked.length) {
-    const fallback = texts.find((m) => String(m.body).trim().length <= maxChars);
-    if (fallback) picked.push(fallback);
+    const candidates = texts
+      .filter((m) => String(m.body).trim().length <= maxChars)
+      .sort((a, b) => Number(a.seq) - Number(b.seq));
+    const limit = texts.length <= 2 ? candidates.length : 1;
+    for (const m of candidates.slice(0, limit)) picked.push(m);
   }
   return picked.sort((a, b) => Number(a.seq) - Number(b.seq));
 }

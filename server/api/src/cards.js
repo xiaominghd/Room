@@ -98,14 +98,18 @@ const QUOTE_CAP = { 1: 64, 7: 40, 14: 24, 21: 16 };
  */
 export function buildCardText({ day, messages, rev }) {
   const when = dateLabel(day);
-  const { lines, count } = collectDay(messages);
+  const { lines, count, images, voices } = collectDay(messages);
   const best = bestLine(lines);
 
   if (!count) {
     return rev >= 21 ? `${when} · 这一天没有留下话` : '这一天没有留下话。';
   }
   if (!lines.length) {
-    // 只有图 / 语音：不提「图」，也不数条
+    // 只有语音：不编造语音内容，也不数条；至少说清楚「只有语音」
+    if (voices && !images) {
+      return rev >= 21 ? `${when} · 那天有几段语音` : '那天有几段语音，还没有转成文字。';
+    }
+    // 只有图：不提「图」，也不数条
     return rev >= 21 ? `${when} · 那天没有留下话` : '那天没有留下话。';
   }
 
@@ -139,7 +143,7 @@ export function revsFor(age, kept, final = true) {
  * 必须和「删原文」一起发生。
  */
 export async function syncDayCards(repo, {
-  day, age, today, users, write = null, extract = null, final = true,
+  day, age, today, users, write = null, extract = null, final = true, budget = null,
 }) {
   const messages = await repo.messagesOfDay(day.id);
   const keeps = await repo.keepsOf(day.id);
@@ -160,55 +164,73 @@ export async function syncDayCards(repo, {
     return imageBlocks;
   };
 
-  // 事实层：一天抽一次，两个人共用（消息和图片是同一份）
+  // 事实层：一天抽一次，两个人共用（消息和图片是同一份）。
+  // 只有「真的还需要 rev1」时才抽：否则 rev1 已好、只缺 rev7/14 时白调一次模型。
   const strategy = String(process.env.CARD_STRATEGY || 'ladder').trim();
+  const needsFirstRevision = users.some((u) => {
+    const c = existing.find((x) => String(x.forUser) === String(u.id) && Number(x.rev) === 1);
+    return !c || c.status === 'degraded';
+  });
   const wantFacts = !!write && strategy !== 'direct'
     && String(process.env.CARD_EXTRACT ?? '1') !== '0'
-    && revs.includes(1);
+    && revs.includes(1) && needsFirstRevision;
   let facts = null;
   if (wantFacts) {
-    const first = users[0];
-    const partner = users.find((x) => x.id !== first.id);
-    const images = await getImages();
-    const doExtract = extract || extractDayFacts;
-    facts = await doExtract({
-      day: day.day, messages, user: first, images,
-      userName: (first && first.username) || '',
-      partnerName: (partner && partner.username) || '',
-    });
+    if (budget && budget.left <= 0) {
+      facts = null;
+    } else {
+      const first = users[0];
+      const partner = users.find((x) => x.id !== first.id);
+      const images = await getImages();
+      const doExtract = extract || extractDayFacts;
+      facts = await doExtract({
+        day: day.day, messages, user: first, images,
+        userName: (first && first.username) || '',
+        partnerName: (partner && partner.username) || '',
+        budget,
+      });
+    }
   }
   const factsUsable = !!(facts && facts.ok);
 
   for (const rev of revs) {
+    // 两篇共用同一份事实和同一批消息：每一档只写一次，再原样落到两个人。
+    // 这样不会为「几乎一样的第二篇」多付一次模型费用。
+    const targets = [];
     for (const u of users) {
       const key = `${u.id}:${rev}`;
       const current = written.get(key) || existing.find((c) => c.forUser === u.id && c.rev === rev);
       // 已经有正常卡：跳过；降级卡：再给模型一次机会
       if (current && current.status !== 'degraded') continue;
+      targets.push({ u, key, current });
+    }
+    if (!targets.length) continue;
 
-      const prevRev = rev >= 21 ? 14 : rev >= 14 ? 7 : rev >= 7 ? 1 : null;
-      const prev = prevRev
-        ? written.get(`${u.id}:${prevRev}`) || existing.find((c) => c.forUser === u.id && c.rev === prevRev)
-        : null;
+    const lead = targets[0];
+    const prevRev = rev >= 21 ? 14 : rev >= 14 ? 7 : rev >= 7 ? 1 : null;
+    const prev = prevRev
+      ? written.get(`${lead.u.id}:${prevRev}`) || existing.find((c) => c.forUser === lead.u.id && c.rev === prevRev)
+      : null;
 
-      // 有事实时 rev1 不再看图；没有事实就走原文 + 图
-      const images = rev === 1 && write && !factsUsable ? await getImages() : [];
-      const partner = users.find((x) => x.id !== u.id);
-      const result = write
-        ? await write({
-          day: day.day, rev, messages, user: u, age, dayId: day.id,
-          previousText: prev ? prev.text : null,
-          previousStatus: prev ? prev.status : 'ok',
-          images, facts, strategy,
-          userName: u.username || '', partnerName: partner ? partner.username : '',
-        })
-        : { text: buildCardText({ day: day.day, messages, rev }), status: 'ok' };
-      if (!result || !result.text) continue;
+    // 有事实时 rev1 不再看图；没有事实就走原文 + 图
+    const images = rev === 1 && write && !factsUsable ? await getImages() : [];
+    const partner = users.find((x) => x.id !== lead.u.id);
+    const result = write
+      ? await write({
+        day: day.day, rev, messages, user: lead.u, age, dayId: day.id,
+        previousText: prev ? prev.text : null,
+        previousStatus: prev ? prev.status : 'ok',
+        images, facts, strategy,
+        userName: lead.u.username || '', partnerName: partner ? partner.username : '',
+      })
+      : { text: buildCardText({ day: day.day, messages, rev }), status: 'ok' };
+    if (!result || !result.text) continue;
+
+    // 每一档存自己那一档的图（6 / 3 / 1 / 0）
+    const photos = pickDayPhotos(messages, { max: photoLimitFor(rev) });
+    for (const { u, key, current } of targets) {
       // 降级卡不拿降级文覆盖，省一次写
       if (current && current.status === 'degraded' && result.status !== 'ok') continue;
-
-      // 每一档存自己那一档的图（6 / 3 / 1 / 0）
-      const photos = pickDayPhotos(messages, { max: photoLimitFor(rev) });
       await repo.putCard({
         dayId: day.id,
         forUser: u.id,
@@ -230,6 +252,23 @@ export async function syncDayCards(repo, {
     }
   }
   return { kept, created, upgraded, finalized: false, facts: factsUsable };
+}
+
+/**
+ * 扫一天：补卡；到了定型日，无论 sync 是否认为已定型，都再跑一次 purge。
+ * purge_day 是幂等的（缺的 rev21 补上、原文再删一次），所以重复调用安全。
+ * 这样即使「rev21 写成功、purge 失败」也不会把这一天永久卡在未收尾状态。
+ */
+export async function sweepDayCards(repo, {
+  day, age, today, users, final = false, write = null, extract = null, budget = null,
+}) {
+  const sync = await syncDayCards(repo, { day, age, today, users, final, write, extract, budget });
+  let purged = null;
+  if (final) {
+    const messages = await repo.messagesOfDay(day.id);
+    purged = await repo.purgeDay(day.id, finalCardText(day.day, messages));
+  }
+  return { sync, purged };
 }
 
 /** 给 21 天清理用：原文删掉之后还有一行能看的（兜底，正常由模型先写好 rev21） */

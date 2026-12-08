@@ -66,6 +66,7 @@ create table users (
   username                 text,              -- 房间内显示名；注销后仍要显示
   joined_at                timestamptz,
   last_seen_seq            bigint not null default 0,
+  notification_prefs       jsonb not null default '{}'::jsonb,
 
   deletion_requested_at    timestamptz,       -- 注销冷却 7 天
   deleted_at               timestamptz,       -- 执行了：清凭证、留名字
@@ -83,6 +84,17 @@ create table users (
 );
 create unique index users_phone on users (phone) where phone is not null;
 create unique index users_slot  on users (room_id, slot) where room_id is not null;   -- 一间房只能坐两个人
+
+-- 推送设备 token
+create table push_tokens (
+  id         uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references users(id) on delete cascade,
+  token      text not null unique,
+  platform   text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index push_tokens_user on push_tokens (user_id);
 create unique index users_name  on users (room_id, lower(btrim(username))) where room_id is not null;
 
 -- 会话：单设备（一个账号同时只有一个有效会话）
@@ -321,6 +333,9 @@ begin
   from users u
   where u.room_id = v_room and u.deleted_at is null
   on conflict (day_id, for_user, rev) do nothing;
+
+  -- 只留最终版：旧版卡里的正文和 photos 不再保留
+  delete from day_cards where day_id = p_day and rev <> 21;
 
   -- 再删原文：卡片不删（门口没取走的卡也留着）
   delete from messages where day_id = p_day and kind <> 'card';

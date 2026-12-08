@@ -139,7 +139,6 @@ const PARENT = {
   'account-delete': 'account-security',
   notifications: 'me',
   export: 'me',
-  'how-it-works': 'me',
   privacy: 'me',
   terms: 'me',
   feedback: 'me',
@@ -1149,7 +1148,7 @@ const SCREENS = [
   { group: '准入', items: [['启动', 'launch'], ['登录', 'login'], ['注册', 'register'], ['开房码', 'invite'], ['邀请落地 H5', 'invite-h5'], ['找回密码', 'forgot-password']] },
   { group: '房间', items: [['正常', 'room', {}], ['空 · 只有我', 'room', { empty: 'solo' }], ['空 · 两人没说话', 'room', { quiet: true }], ['对方关着门', 'room', { theirDoor: 'closed' }], ['半关', 'room', { door: 'half' }], ['我关着门', 'room', { door: 'closed' }], ['门口有卡片', 'room', { door: 'closed', doorCard: true }], ['刚开门', 'room', { door: 'open', justOpened: true }], ['递出卡片后', 'room', { delivered: true }], ['引用态', 'room', { quote: true }], ['发送中', 'room', { sending: true }], ['已发送', 'room', { sent: true }], ['失败', 'room', { failed: true }], ['重发中', 'room', { sending: true }], ['图片失败', 'room', { imageFail: true }], ['录音中', 'room', { recording: true }], ['有新消息', 'room', { newmsg: true }]] },
   { group: '相册', items: [['相册 · 月历', 'album'], ['一天的卡（留过）', 'day-card'], ['那天的原文', 'day-originals']] },
-  { group: '我的', items: [['我的', 'me'], ['个人资料', 'profile'], ['账号与安全', 'account-security'], ['修改密码', 'change-password'], ['换手机号', 'phone-change'], ['注销账号', 'account-delete'], ['通知', 'notifications'], ['导出', 'export'], ['这个房间怎么运转', 'how-it-works'], ['隐私政策', 'privacy'], ['用户协议', 'terms'], ['反馈', 'feedback']] },
+  { group: '我的', items: [['我的', 'me'], ['个人资料', 'profile'], ['账号与安全', 'account-security'], ['修改密码', 'change-password'], ['换手机号', 'phone-change'], ['注销账号', 'account-delete'], ['通知', 'notifications'], ['导出', 'export'], ['隐私政策', 'privacy'], ['用户协议', 'terms'], ['反馈', 'feedback']] },
   { group: '设置', items: [['房间信息', 'room-info'], ['连真后端', 'live']] },
   { group: '弹层', items: [['留这一天', 'day-card', {}, 'keep-day'], ['删小框', 'day-card', {}, 'delete-mark'], ['改名', 'profile', {}, 'rename'], ['退出登录', 'account-security', {}, 'logout-confirm'], ['通知权限', 'room', {}, 'notify-ask'], ['长按菜单', 'room', {}, 'actions'], ['离开房间（钩子）', 'me', {}, 'leave-room']] },
 ];

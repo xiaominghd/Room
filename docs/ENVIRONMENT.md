@@ -297,7 +297,7 @@ docker compose exec db psql -U room -d room -c "select count(*) from messages wh
 数据库跑通后，后端还剩三块，按顺序：
 
 1. **API 骨架**：注册 / 登录 / 进房 / 发消息 / 补拉 / 对齐（`DATA-MODEL.md` §6 有 21 个接口的清单）
-2. **每日任务**：一个 SQL + 一个 cron（`docs/BACKEND.md` §3）
+2. **每日任务**：一个 SQL + 一个 cron（旧方案见 `archive/BACKEND-v2-7天版.md` §3；当前实现见 `server/api/src/server.js` 的扫描任务）
 3. **AI 与推送**：AI 写不出来就落降级日记；推送只推新消息
 
 这三块都不需要再改数据模型。

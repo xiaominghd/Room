@@ -1,7 +1,7 @@
-﻿# 数据模型 v0.2
+# 数据模型 v0.2
 
 > 依据：`PRD-v4.md`（v4.4）、`UI-STRUCTURE.md`、`demo/`。
-> v0.1 的五份评审意见见 `DATA-MODEL-REVIEW.md`；本文是修完之后的版本。
+> v0.1 的五份评审意见见 `archive/DATA-MODEL-REVIEW.md`；本文是修完之后的版本。
 > 标记：【定】已定 ·【议】建议 ·【拍】要你拍板
 
 ---
@@ -56,10 +56,10 @@
 |---|---|---|
 | D | 产生原文 | 第一条消息落库时同事务建 `days` 行，消息挂 `day_id` |
 | 发出后 0–120 秒 | 撤回 | 正文与媒体置空，留墓碑（行还在） |
-| **D+1** | 成卡 v1（读原文） | **每人写一份** `day_cards(rev=1)`：A 用 A 标的，B 用 B 标的。**可留窗口打开** |
+| **D+1** | 成卡 v1（读原文） | **每人写一份** `day_cards(rev=1)`，两篇共用同一份事实；特别记忆不进卡。**可留窗口打开** |
 | D+7 | 压 v2（读各自 v1） | 每人写 `day_cards(rev=7)` |
 | D+14 | 压 v3（读各自 v2） | 每人写 `day_cards(rev=14)` |
-| **D+21** | 压 v4 + 原文消失 | **一个事务**：写 `rev=21` → 删那天的原文（不含卡片）→ 提交 |
+| **D+21** | 压 v4 + 原文消失 | **一个事务**：写 `rev=21` → 删旧版卡 → 删未标记原图 → 删那天的原文（不含卡片）→ 提交 |
 | D+21 之后 | 定型态 | 聊天框只有一行 `10 月 17 日 · 已收进相册`；相册有卡、此刻、特别记忆 |
 
 **留一天**（窗口 `[D+1, D+21)`，任一成员、单方；**21 天内可取消，21 天后锁定**）：
@@ -310,10 +310,10 @@ create index on day_marks (source_message_id) where source_message_id is not nul
 | 两个人可以标同一条 | `unique (source_message_id, by_user)`；每人一条有效 |
 | 删只删自己的 | 接口只允许 `by_user = 会话` 写 `deleted_at`；另一份不受影响 |
 | 被标的消息在聊天里带小点 | 由「我自己的有效标记」推导 |
-| 日记一人一份 | `day_cards (day_id, for_user, rev)`；A 看不到 B 那篇 |
-| 被标的原话必须进我这一篇 | 压缩输入 = 那天的原文 + **我自己的有效标记**（对方标的我看不到，也不进我这篇） |
+| 日记一人一份 | `day_cards (day_id, for_user, rev)`；A 看不到 B 那篇；两篇共用当天同一份事实 |
+| 特别记忆不进卡 | 压缩输入只看当天消息/事实；标记只在原文页打点，保快照 |
 | 留是共同的 | `day_keeps` 任一票 → 两个人的卡都停在 v1 |
-| 删标记不改已生成的卡 | 卡的文字是历史版本，不重写；21 天内的删除由下一次压缩体现，21 天后的删除只影响小框 |
+| 删标记不改已生成的卡 | 卡的文字是历史版本，不重写；删标记只影响原文页小框和快照 |
 | 开门必须带卡 | `check ((opened_at is null) = (key_card_seq is null))` + 外键 |
 | 一人同时只有一道关着的门 | `unique (room_id, by_user) where opened_at is null` |
 | 关门那句不能空 | `check (btrim(line) <> '')` |
@@ -348,6 +348,8 @@ create index on day_marks (source_message_id) where source_message_id is not nul
         读上一版卡（v14）→ 调算法（失败就用降级卡，照片照常）
         给每个人各写一份 day_cards(rev=21)
 
+        delete from day_cards where day_id = X and rev <> 21   -- 只留最终版
+        删 media 行 + 文件（未被 day_marks 引用的；标记图保留原图）
         delete from messages where day_id = X and kind <> 'card'
         commit
 ```
@@ -429,10 +431,9 @@ select id from days d join day_keeps k on k.day_id = d.id
 - **A（我倾向）**：房间计数器行（`rooms.seq_counter`，行锁取号）。同房稠密，回滚不烧号
 - B：全局自增列。简单，但每房天生带洞
 
-### 分歧 2：卡上的照片最多 9 张，是「只存 9 张」还是「都存、界面折 9 格」？
+### 分歧 2（已定）：卡上的照片按档位 6/3/1/0
 
-- **A（我倾向）**：都存。`day_cards.photos` 存全部，界面只显示前 9
-- B：只存前 9。第 10 张的原图第 21 天删不删就没答案了
+`day_cards.photos` 存该档选中的图：rev1 ≤6、rev7 ≤3、rev14 ≤1、rev21 0；21 天删旧版卡时一起删。未标记原图删除，标记图保留原图（缩略图待补）。
 
 **已经不用再选的**：门属于人（每人一道）、开门必须带卡、撤回留墓碑、满员即废是一次性闩——都被前面的结论钉死了。
 

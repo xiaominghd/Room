@@ -14,7 +14,7 @@
   `/v1/room/timeline`、`/v1/days/:date/originals`、每日卡 1/7/14/21 四档；
   写卡已接大模型（`CARD_STRATEGY=ladder`：事实层 + 逐级压缩 + 写后校验；失败降级、限次、可升级），
   没配模型用确定性兜底（引原话，不提图、不数条）；
-  剩：媒体原图清理/缩略图、时间线分页）
+  剩：缩略图、时间线分页（21 天未标记原图已删）
 - 其余阶段：未开始
 
 ---
@@ -56,10 +56,10 @@
 ### 阶段 0 · 基线收口（0.5–1 天）
 
 **为什么先做**：现在文档里同时存在 11/22/35/41 四个测试数、v4.1/v4.2/v4.7 三个版本号，
-STATE.md 还列着已砍的「隐藏一天」。不先收口，后面每改一次都要重新对账。
+旧 `STATE` 页还列着已砍的「隐藏一天」。不先收口，后面每改一次都要重新对账。
 
 - 修 `README.md`（v4.1 → v4.7、23 屏 → 24 屏、`node check_dom.py` → `python`）、
-  `STATE.md`（标为归档，指向 `NOW.md`）、`VERIFY.md` / `ENVIRONMENT.md` 的项数与表数
+  旧 `STATE` 页（已归档，指向 `NOW.md`）、`VERIFY.md` / `ENVIRONMENT.md` 的项数与表数
 - 补 5 条负向验收到 `verify-story.ps1`：`locked`、`room_full`、`phone_taken`、`empty_line`、`cannot_recall`
 - 测试端口改成随机空闲端口；启动探测改成「连续 N 次成功」而不是「fetch 一次就算起来」
 
@@ -100,7 +100,7 @@ STATE.md 还列着已砍的「隐藏一天」。不先收口，后面每改一�
 - `GET /v1/days/:date` 补：照片、特别记忆（只看自己的）、`canViewOriginals` + 原文
 - 特别记忆：`POST /v1/messages/:id/mark`、`DELETE /v1/marks/:id`、私有过滤
 - `DELETE /v1/days/:date/moment`
-- 缩略图：上传时生成 640（引入 `sharp`），没留的一天到期只留缩略图
+- 缩略图：上传时生成 640（引入 `sharp`）；当前 21 天删未标记原图、标记图保留原图，还没缩略
 - App：相册月历、一天的卡、那天的原文三页接真数据；留失败不再假报成功
 
 **验收**：新用户走「发图 → 留 → 看卡 → 看原文 → 取消留」全链路；两账号互看不到标记；
@@ -169,3 +169,76 @@ STATE.md 还列着已砍的「隐藏一天」。不先收口，后面每改一�
 3. **并行**：阶段 2 的 `state.doorCard` 与 `take` 接口可以先做，App 端放阶段 4。
 
 每阶段结束固定动作：`check-all.ps1` + `pg.check.mjs` + 新增测试 + 更新 `NOW.md`/本文件 + 一次提交。
+
+---
+
+## 七、下一轮（2026-12）：相册、特别记忆、引用
+
+> 现状：App 的相册/一天卡仍是 `data.ts` 假数据；特别记忆和引用只在长按菜单里写死，后端引用读路径也缺字段。
+
+### 阶段 A · 后端契约（1–2 天）
+
+- `GET /v1/album?month=YYYY-MM`：返回该月每天 `hasCard / cardRev / kept / keptByMe / photoCount / age / canKeep / canUnkeep`。
+- `GET /v1/feed`：每条消息带 `marked`、`markId`（只查当前用户）；引用带 `quoteId / quoteDay / quote { state, day, kind, body }`。
+- `POST /v1/messages`：引用时写 `quote_day`；`quote` 状态按原消息 `available / archived / recalled` 解析。
+- 补 `pg.check`：album 月边界、marks 隐私、quote 撤回/过期。
+
+**验收**：两账号 A 标记 B 不可见；引用撤回后变 `原消息已撤回`；21 天 purge 后引用显示日期行。
+
+### 阶段 B · App 相册与一天卡（2–3 天）
+
+- 删掉 `Album` 里的 `MONTHS` / `DAYS` mock；按 `today` 取月份，调 `api.album`，支持前后翻月、空月。
+- 四态格子：留过 / 有图 / 纯文字卡 / 空；7 列网格不用 `gap + 百分比`。
+- `DayCard` 调 `api.day`：卡文、照片、此刻、留/取消留、`canViewOriginals`。
+- 照片抽公共 `MediaImage`；`DayOriginals` 只在 `kept` 时请求。
+- 补 loading / error / 空态；留失败不假报成功。
+
+**验收**：新用户发图 → 第 1 天有卡 → 留 → 看原文 → 取消留，全链路真实数据。
+
+### 阶段 C · 长按菜单：引用 + 特别记忆（2–3 天）
+
+- `Room` 保存 `selectedMessage`，`Sheets` 根据它显示菜单。
+- 引用：输入栏上方引用条、`×` 取消、`api.send(text, clientId, quoteId)`、气泡引用块。
+- 特别记忆：`POST/DELETE /v1/days/:date/marks`；聊天小点、原文页小点、只删自己那份。
+- 引用状态：`原消息已撤回` / `10 月 9 日 · 已收进相册`；不套娃。
+- `DayCard` 的「看那天的原文」只在 `kept` 时出现；只标记没留的一天不提供原文入口。
+
+**验收**：A 标记/取消不影响 B；引用后原消息撤回，双方引用块同步变；引用 21 天前的卡显示日期行。
+
+### 阶段 D · 收尾（1 天）
+
+- 照片查看、此刻编辑、错误重试、下拉刷新。
+- `tsc --noEmit`、`api.test.js`、`pg.check.mjs`、真实两账号走查。
+- 更新 `docs/NOW.md` 与 `docs/DEV-PLAN.md`。
+
+### 依赖与工期
+
+```
+A 后端契约 ─┬─ B 相册/一天卡
+            └─ C 长按菜单（依赖 feed.marked + quote）
+B、C 可并行；D 最后。
+```
+
+按一人 + AI：**A 1–2 天、B 2–3 天、C 2–3 天、D 1 天，合计 6–9 个工作日**。不含缩略图、推送、导出。
+
+### 2026-12-07 进度
+
+- [x] `GET /v1/album?month=`；`feed` 的 `marked/markId`；引用 `quote` 与 `quote_day` 解析。
+- [x] App 相册月历接 `api.album`；一天卡接 `api.day`；留/取消留、此刻接真接口。
+- [x] 长按菜单：引用并回复、特别记忆标/取消；聊天小点、原文页小点。
+- [x] 共享 `MediaImage`；图片查看器可看图/留。
+- [ ] 图片查看器左右滑、加载骨架、缩略图（`sharp`）仍待补。
+- [ ] `pg.check` 增加 album/quote 真库用例后再跑一轮。
+
+### 2026-12-07 第三轮进度（按 P0→P2）
+
+- [x] 注册带房间码 / 登录后输码进房；`Invite` 页可输入房间码。
+- [x] 真实「我的 / 个人资料 / 房间信息」：昵称、手机号、房间名、房间码、改名、换码、系统分享。
+- [x] 改密码 / 换手机号 / 注销 / 撤销注销接真接口。
+- [x] 发送失败重发（文本 / 图片 / 语音复用 `clientId`）。
+- [x] 长按撤回 2 分钟内的自己消息。
+- [x] 语音：按住录音、上传、发送、点击播放。
+- [x] 通知偏好落库 + App；纯文本/PDF 导出；上传时生成 640 缩略图；图片查看器左右滑。
+- [x] 推送 token 表、注册接口、发消息时按偏好/免打扰发送 Expo Push；App 有 EAS 项目 ID 时自动注册。
+- [x] 草稿本机保存；通知页可发本地测试通知。
+- [ ] 真实推送验收需要 EAS 项目与设备；图片缩放仍待做。

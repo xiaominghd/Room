@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Btn, Field, Note, Pad, Page, Sub, Title, useKeyboardPad } from '../ui';
 import { C } from '../theme';
 import { useNav } from '../nav';
-import { api, ApiError, setToken } from '../api';
+import { api, ApiError, getToken, setToken } from '../api';
 
 /* ---------------- 启动页 ---------------- */
 
@@ -18,7 +18,6 @@ export function Launch() {
         </View>
         <Text style={{ fontSize: 34, fontWeight: '600', color: C.ink, letterSpacing: 6 }}>房间</Text>
         <Text style={{ marginTop: 10, fontSize: 13, color: C.ink2, letterSpacing: 2 }}>两个人，一间房</Text>
-        <Text style={{ marginTop: 28, fontSize: 11, color: C.ink3 }}>正在检查</Text>
         <View style={{ marginTop: 24, width: 200 }}>
           <Btn label="开始" onPress={() => nav.go('login')} />
         </View>
@@ -46,7 +45,6 @@ export function Login({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: str
       const d = await api.login(phone, pass);
       setToken(d.token);
       onLoggedIn(d.user);
-      nav.go('room');
     } catch (e) {
       const k = e as ApiError;
       setErr(k.code === 'bad_credential' ? '手机号或密码不对' : k.code === 'network' ? '连不上服务器' : '登录失败');
@@ -81,6 +79,7 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
   const kbPad = useKeyboardPad();
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
+  const [code, setCode] = useState(nav.inviteCode || '');
   const [p1, setP1] = useState('');
   const [p2, setP2] = useState('');
   const [agree, setAgree] = useState(false);
@@ -97,13 +96,18 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
     if (!agree) return setErr('先同意协议');
     setBusy(true);
     try {
-      const d = await api.register(phone, p1, undefined, nm || undefined);
+      const d = await api.register(phone, p1, code.trim() || undefined, nm || undefined);
       setToken(d.token);
       onLoggedIn(d.user);
-      nav.go('room');
     } catch (e) {
       const k = e as ApiError;
-      setErr(k.code === 'phone_taken' ? '这个手机号注册过，去登录' : k.code === 'network' ? '连不上服务器' : '注册失败');
+      setErr(
+        k.code === 'phone_taken' ? '这个手机号注册过，去登录'
+          : k.code === 'no_such_room' ? '房间码不对'
+            : k.code === 'room_full' ? '这个房间已经满了'
+              : k.code === 'network' ? '连不上服务器'
+                : '注册失败',
+      );
     } finally {
       setBusy(false);
     }
@@ -115,6 +119,7 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
         <View style={{ height: 30 }} />
         <Title>注册</Title>
         <Field placeholder="手机号" value={phone} onChangeText={setPhone} keyboardType="number-pad" maxLength={11} />
+        <Field placeholder="房间码（有就填，没有会自动建房）" value={code} onChangeText={(v) => setCode(v.toUpperCase())} autoCapitalize="characters" maxLength={6} />
         <Field placeholder="昵称（1–5 字，可不填）" value={name} onChangeText={setName} maxLength={5} />
         <Field placeholder="密码（至少 8 位）" value={p1} onChangeText={setP1} secureTextEntry />
         <Field placeholder="再次输入密码" value={p2} onChangeText={setP2} secureTextEntry />
@@ -150,17 +155,50 @@ export function Register({ onLoggedIn }: { onLoggedIn: (me: { id: string; name: 
 
 export function Invite() {
   const nav = useNav();
+  const [code, setCode] = useState(nav.inviteCode || '');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const next = (route: 'login' | 'register') => {
+    nav.setInviteCode(code.trim().toUpperCase());
+    nav.go(route);
+  };
+  const joinNow = async () => {
+    if (!getToken()) return next('login');
+    setBusy(true);
+    setErr('');
+    try {
+      await api.joinRoom(code.trim().toUpperCase());
+      nav.reset('room');
+    } catch (e: any) {
+      setErr(
+        e?.code === 'no_such_room' ? '房间码不对'
+          : e?.code === 'room_full' ? '这个房间已经满了'
+            : e?.code === 'already_in_room' ? '你已经在一间房里'
+              : '进房失败',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Page>
       <Pad>
         <View style={{ height: 40 }} />
-        <Title>周末的岛</Title>
-        <Sub>阿澄 给你留的房间</Sub>
-        <View style={{ marginTop: 26 }}>
-          <Btn label="进入" onPress={() => nav.go('room')} wide />
+        <Title>进房码</Title>
+        <Field
+          placeholder="房间码"
+          value={code}
+          onChangeText={(v) => setCode(v.toUpperCase())}
+          autoCapitalize="characters"
+          maxLength={6}
+        />
+        {err ? <Note>{err}</Note> : null}
+        <View style={{ marginTop: 20 }}>
+          <Btn label={busy ? '稍等…' : '进入房间'} onPress={joinNow} wide disabled={busy || code.trim().length < 6} />
         </View>
         <View style={{ alignItems: 'center', marginTop: 18 }}>
-          <Btn kind="link" label="码没带过来？重新打开链接" onPress={() => nav.go('invite-h5')} />
+          <Btn kind="link" label="注册并进房" onPress={() => next('register')} />
+          <Btn kind="link" label="已有账号，登录后进房" onPress={() => next('login')} />
         </View>
       </Pad>
     </Page>
@@ -175,7 +213,7 @@ export function InviteH5() {
     <Page>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 }}>
         <Text style={{ fontSize: 21, color: C.ink, textAlign: 'center', lineHeight: 30 }}>
-          有人给你留了一个房间
+          有人留了一个房间
         </Text>
         <View style={{ alignSelf: 'stretch', marginTop: 32 }}>
           <Btn label="去下载" onPress={() => nav.say('这一版还不能下载')} wide />

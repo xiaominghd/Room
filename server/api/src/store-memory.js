@@ -15,6 +15,7 @@ export function createMemoryRepo() {
     moments: [],
     marks: [],
     doors: [],
+    pushTokens: [],
   };
   let seq = 0;
   const id = () => randomUUID();
@@ -26,6 +27,7 @@ export function createMemoryRepo() {
     async createUser({ phone, passwordHash }) {
       const u = {
         id: id(), phone, passwordHash, roomId: null, slot: null, username: null, lastSeenSeq: 0,
+        notificationPrefs: {},
         mustChangePassword: false, tempPasswordExpiresAt: null,
         deletionRequestedAt: null, deletedAt: null,
         createdAt: Date.now(),
@@ -45,10 +47,38 @@ export function createMemoryRepo() {
       Object.assign(u, { roomId, slot, username, joinedAt: Date.now() });
       return u;
     },
+    async leaveEmptyRoom(uid, rid) {
+      const members = db.users.filter((u) => u.roomId === rid && !u.deletedAt);
+      if (members.length > 1) return false;
+      if (db.days.some((d) => d.roomId === rid)) return false;
+      if (db.media.some((m) => m.roomId === rid)) return false;
+      const u = db.users.find((x) => x.id === uid);
+      if (!u) return false;
+      Object.assign(u, { roomId: null, slot: null, username: null, joinedAt: null });
+      if (!db.users.some((x) => x.roomId === rid)) db.rooms = db.rooms.filter((r) => r.id !== rid);
+      return true;
+    },
     async setUserName(uid, username) {
       const u = db.users.find((x) => x.id === uid);
       u.username = username;
       return u;
+    },
+    async getNotificationPrefs(uid) {
+      return db.users.find((x) => x.id === uid)?.notificationPrefs || {};
+    },
+    async setNotificationPrefs(uid, prefs) {
+      const u = db.users.find((x) => x.id === uid);
+      if (u) u.notificationPrefs = prefs;
+      return prefs;
+    },
+    async savePushToken(uid, token, platform = null) {
+      const row = db.pushTokens.find((x) => x.token === token);
+      if (row) Object.assign(row, { userId: uid, platform, updatedAt: Date.now() });
+      else db.pushTokens.push({ id: id(), userId: uid, token, platform, createdAt: Date.now(), updatedAt: Date.now() });
+      return true;
+    },
+    async pushTokensOfUser(uid) {
+      return db.pushTokens.filter((x) => x.userId === uid).map((x) => x.token);
     },
     async touchSeen(uid, s) {
       const u = db.users.find((x) => x.id === uid);
@@ -189,11 +219,19 @@ export function createMemoryRepo() {
       return db.messages
         .filter((m) => m.roomId === rid && m.seq > afterSeq && !closed.has(m.dayId) && !m.recalledAt)
         .sort((a, b) => a.seq - b.seq)
-        .slice(0, limit);
+        .slice(0, limit)
+        .map((m) => {
+          const d = db.days.find((x) => x.id === m.dayId);
+          return { ...m, day: d && d.day };
+        });
     },
     /** 某一天的全部原文（含已收走的；看原文用） */
     async messagesOfDay(dayId) {
-      return db.messages.filter((m) => m.dayId === dayId).sort((a, b) => a.seq - b.seq);
+      const d = db.days.find((x) => x.id === dayId);
+      return db.messages
+        .filter((m) => m.dayId === dayId)
+        .sort((a, b) => a.seq - b.seq)
+        .map((m) => ({ ...m, day: d && d.day }));
     },
     async markCardsDelivered(rid, uid) {
       for (const m of db.messages) {
@@ -205,7 +243,10 @@ export function createMemoryRepo() {
     },
 
     async findMessage(id) {
-      return db.messages.find((m) => m.id === id) || null;
+      const m = db.messages.find((x) => x.id === id);
+      if (!m) return null;
+      const d = db.days.find((x) => x.id === m.dayId);
+      return { ...m, day: d && d.day, anchorSeq: d && d.anchorSeq };
     },
     async recallMessage(id, senderId, now = Date.now()) {
       const m = db.messages.find((x) => x.id === id && x.senderId === senderId);
@@ -230,6 +271,9 @@ export function createMemoryRepo() {
         contentType: m.contentType,
         ext: m.ext,
         bytes: m.bytes,
+        thumbBytes: m.thumbBytes || null,
+        thumbExt: m.thumbExt || null,
+        thumbContentType: m.thumbContentType || null,
         createdAt: Date.now(),
       };
       db.media.push(row);
@@ -237,6 +281,11 @@ export function createMemoryRepo() {
     },
     async getMedia(mid) {
       return db.media.find((m) => m.id === mid) || null;
+    },
+    async deleteMedia(mid) {
+      const before = db.media.length;
+      db.media = db.media.filter((m) => m.id !== mid);
+      return db.media.length < before;
     },
     /** 哪条消息在用这张图 / 这段语音（取图鉴权靠它） */
     async messageByMedia(mid) {
@@ -288,6 +337,12 @@ export function createMemoryRepo() {
         .sort((a, b) => a.day.localeCompare(b.day))
         .map((d) => ({ id: d.id, roomId: d.roomId, day: d.day }));
     },
+    async daysInMonth(rid, from, to) {
+      return db.days
+        .filter((d) => d.roomId === rid && d.day >= from && d.day < to)
+        .sort((a, b) => a.day.localeCompare(b.day))
+        .map((d) => ({ id: d.id, day: d.day, anchorSeq: d.anchorSeq }));
+    },
     /** 把一天收走：在房间时间线上留下一个位置（anchor_seq） */
     async closeDay(dayId, anchorSeq) {
       const d = db.days.find((x) => x.id === dayId);
@@ -306,6 +361,9 @@ export function createMemoryRepo() {
       if (db.keeps.some((k) => k.dayId === dayId)) return { purged: false, reason: 'kept' };
 
       const users = db.users.filter((u) => u.roomId === day.roomId && !u.deletedAt);
+      const mediaIds = [...new Set(db.messages
+        .filter((m) => m.dayId === dayId && m.mediaId)
+        .map((m) => m.mediaId))];
       for (const u of users) {
         const exists = db.cards.some((c) => c.dayId === dayId && c.forUser === u.id && c.rev === 21);
         if (!exists) {
@@ -315,7 +373,15 @@ export function createMemoryRepo() {
           });
         }
       }
+      // 只留最终版：旧版卡的正文和 photos 不再保留
+      db.cards = db.cards.filter((c) => !(c.dayId === dayId && c.rev !== 21));
       db.messages = db.messages.filter((m) => !(m.dayId === dayId && m.kind !== 'card'));
+      // 未被特别记忆或别的消息引用的图，到期一起删；标记图先保留原图
+      for (const mid of mediaIds) {
+        if (db.marks.some((m) => m.mediaId === mid)) continue;
+        if (db.messages.some((m) => m.mediaId === mid)) continue;
+        db.media = db.media.filter((m) => m.id !== mid);
+      }
       const room = db.rooms.find((r) => r.id === day.roomId);
       if (day.anchorSeq == null) day.anchorSeq = room ? room.seqCounter : 0;
       return { purged: true };
@@ -365,6 +431,15 @@ export function createMemoryRepo() {
           text: m.text == null ? null : m.text,
           createdAt: m.createdAt,
         }));
+    },
+    async marksForUser(roomId, userId) {
+      return db.marks
+        .filter((m) => !m.deletedAt && m.sourceMessageId != null && m.byUser === userId)
+        .filter((m) => {
+          const d = db.days.find((x) => x.id === m.dayId);
+          return d && d.roomId === roomId;
+        })
+        .map((m) => ({ id: m.id, messageId: m.sourceMessageId }));
     },
     async putMark({ dayId, userId, messageId = null, mediaId = null, text = null }) {
       const markId = id();

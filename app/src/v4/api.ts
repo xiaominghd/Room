@@ -4,6 +4,13 @@
 import Constants from 'expo-constants';
 import * as FS from 'expo-file-system/legacy';
 
+export type Quote = {
+  state: 'available' | 'recalled' | 'archived';
+  day: string | null;
+  kind: string | null;
+  body: string | null;
+};
+
 export type Msg = {
   id: string | number;
   seq: number;
@@ -14,10 +21,44 @@ export type Msg = {
   voiceSec?: number | null;
   recalledAt?: string | null;
   createdAt?: string;
+  day?: string;
+  marked?: boolean;
+  markId?: string | null;
+  quoteId?: number | null;
+  quoteDay?: string | null;
+  quote?: Quote | null;
 };
 
 export type Room = { id: string; name: string; joinCode: string | null };
 export type Me = { id: string; name: string };
+export type Member = { id: string; name: string; slot?: number };
+export type AlbumDay = {
+  date: string;
+  age: number;
+  hasCard: boolean;
+  cardRev: number | null;
+  cardStatus: string | null;
+  photoCount: number;
+  coverMediaId: string | null;
+  kept: boolean;
+  keptByMe: boolean;
+  canKeep: boolean;
+  canUnkeep: boolean;
+  closed: boolean;
+};
+export type DayData = {
+  date: string;
+  exists: boolean;
+  age?: number;
+  kept?: boolean;
+  closed?: boolean;
+  canKeep?: boolean;
+  canUnkeep?: boolean;
+  card?: { rev: number; text: string; photos: { mediaId: string; order: number }[]; status: string } | null;
+  marks?: { id: string; messageId: number | null; mediaId: string | null; text: string | null }[];
+  moments?: { userId: string; text: string }[];
+  keeps?: string[];
+};
 
 // 手机调试：后端地址跟着 Expo 开发服务器的 host 走（同一台电脑、同一局域网，端口 8080）。
 // 想手动指定就用 EXPO_PUBLIC_API_BASE。
@@ -72,18 +113,53 @@ export const api = {
     call<{ token: string; user: Me; room: Room }>('POST', '/v1/auth/register', { phone, password, code, name }),
   login: (phone: string, password: string) =>
     call<{ token: string; user: Me; room?: Room }>('POST', '/v1/auth/login', { phone, password }),
-  state: () => call<{ today: string; room: Room | null; me: Me; doors: { by: string; line: string }[] }>('GET', '/v1/room/state'),
+  joinRoom: (code: string, name?: string) =>
+    call<{ room: Room; me: Me }>('POST', '/v1/room/join', { code, ...(name ? { name } : {}) }),
+  renameMe: (name: string) => call<{ user: Me }>('PATCH', '/v1/auth/name', { name }),
+  changePassword: (oldPassword: string, newPassword: string) =>
+    call<{ ok: true }>('POST', '/v1/auth/password', { oldPassword, newPassword }),
+  changePhone: (phone: string, password: string) =>
+    call<{ ok: true }>('POST', '/v1/auth/phone', { phone, password }),
+  requestDelete: (password: string) =>
+    call<{ ok: true; deletion: { deleteAt: string; daysLeft: number } }>('POST', '/v1/auth/delete', { password }),
+  cancelDelete: () => call<{ ok: true }>('POST', '/v1/auth/delete/cancel'),
+  notificationPrefs: () => call<{ prefs: Record<string, boolean> }>('GET', '/v1/notifications/prefs'),
+  saveNotificationPrefs: (prefs: { newMessage: boolean; lockScreen: boolean; quietTonight: boolean }) =>
+    call<{ prefs: Record<string, boolean> }>('PUT', '/v1/notifications/prefs', prefs),
+  registerPushToken: (token: string, platform: string) =>
+    call<{ ok: true }>('POST', '/v1/push/token', { token, platform }),
+  state: () => call<{
+    today: string;
+    room: Room | null;
+    me: Me & { phone?: string; joinedAt?: string; slot?: number };
+    members?: Member[];
+    doors: { by: string; line: string }[];
+    account?: { mustChangePassword?: boolean; deletion?: { deleteAt: string; daysLeft: number } | null };
+  }>('GET', '/v1/room/state'),
   feed: (after: number) => call<{ items: Msg[]; maxSeq: number; hasMore?: boolean; door?: string }>('GET', `/v1/feed?after=${after}`),
-  send: (text: string, clientId: string) => call<{ message: Msg }>('POST', '/v1/messages', { text, clientId }),
-  sendImage: (mediaId: string, clientId: string) =>
-    call<{ message: Msg }>('POST', '/v1/messages', { kind: 'image', mediaId, clientId }),
+  send: (text: string, clientId: string, quoteId?: number | null) =>
+    call<{ message: Msg }>('POST', '/v1/messages', { text, clientId, ...(quoteId ? { quoteId } : {}) }),
+  sendImage: (mediaId: string, clientId: string, quoteId?: number | null) =>
+    call<{ message: Msg }>('POST', '/v1/messages', {
+      kind: 'image', mediaId, clientId, ...(quoteId ? { quoteId } : {}),
+    }),
+  sendVoice: (mediaId: string, voiceSec: number, clientId: string, quoteId?: number | null) =>
+    call<{ message: Msg }>('POST', '/v1/messages', {
+      kind: 'voice', mediaId, voiceSec, clientId, ...(quoteId ? { quoteId } : {}),
+    }),
   recall: (id: string | number) => call<{ ok: true }>('POST', `/v1/messages/${id}/recall`),
   closeDoor: (line: string) => call<{ door: { by: string; line: string } }>('POST', '/v1/door/close', { line }),
   knock: (card: string) => call<{ message: Msg; opened: boolean }>('POST', '/v1/door/knock', { card }),
   logout: () => call<{ ok: true }>('POST', '/v1/auth/logout'),
   patchRoom: (name: string) => call<{ room: { id: string; name: string } }>('PATCH', '/v1/room', { name }),
   recode: () => call<{ joinCode: string }>('POST', '/v1/room/recode'),
-  day: (date: string) => call<any>('GET', `/v1/days/${date}`),
+  album: (month: string) => call<{ month: string; days: AlbumDay[] }>('GET', `/v1/album?month=${encodeURIComponent(month)}`),
+  day: (date: string) => call<DayData>('GET', `/v1/days/${date}`),
+  originals: (date: string) => call<{ date: string; scope?: 'kept' | 'marks'; items: Msg[] }>('GET', `/v1/days/${date}/originals`),
+  addMark: (date: string, messageId: string | number) =>
+    call<{ ok: true; mark: { id: string } }>('POST', `/v1/days/${date}/marks`, { messageId }),
+  deleteMark: (date: string, markId: string) =>
+    call<{ ok: true }>('DELETE', `/v1/days/${date}/marks/${markId}`),
   keep: (date: string) => call<{ kept: boolean }>('POST', `/v1/days/${date}/keep`),
   unkeep: (date: string) => call<{ ok: true }>('DELETE', `/v1/days/${date}/keep`),
   putMoment: (date: string, text: string) => call<{ ok: true }>('PUT', `/v1/days/${date}/moment`, { text }),
@@ -94,7 +170,41 @@ export const api = {
  * 服务端 /v1/media 收原始字节，content-type 决定格式。
  */
 export async function uploadImage(uri: string, mimeType = 'image/jpeg'): Promise<{ id: string; kind: string; size?: number }> {
-  const res = await FS.uploadAsync(`${base}/v1/media?kind=image`, uri, {
+  return uploadMedia(uri, mimeType, 'image');
+}
+
+export async function uploadVoice(
+  uri: string,
+  mimeType = 'audio/mp4',
+  voiceSec = 1,
+): Promise<{ id: string; kind: string; size?: number }> {
+  const sec = Math.max(1, Math.min(60, Math.round(voiceSec || 1)));
+  return uploadMedia(uri, mimeType, 'voice', `&voiceSec=${sec}`);
+}
+
+/** 纯文本导出：后端直接回 text/plain */
+export async function exportText(range: 'all' | '30' | '7'): Promise<string> {
+  const r = await fetch(`${base}/v1/export?range=${range}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  if (!r.ok) {
+    let code = String(r.status);
+    try {
+      const j = await r.json();
+      code = j?.error?.code || code;
+    } catch {}
+    throw new ApiError(code, '导出失败');
+  }
+  return r.text();
+}
+
+async function uploadMedia(
+  uri: string,
+  mimeType: string,
+  kind: 'image' | 'voice',
+  extra = '',
+): Promise<{ id: string; kind: string; size?: number }> {
+  const res = await FS.uploadAsync(`${base}/v1/media?kind=${kind}${extra}`, uri, {
     httpMethod: 'POST',
     uploadType: FS.FileSystemUploadType.BINARY_CONTENT,
     headers: {
