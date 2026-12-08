@@ -1,5 +1,9 @@
 # 房间
 
+<p align="center">
+  <img src="assets/logo.svg" alt="房间：两个人，一间房" width="360">
+</p>
+
 > 两个人，一间房。  
 > 话会收起来，照片可以留下。
 
@@ -87,6 +91,13 @@
 这是目前离“可以交给两个人长期用”最大的一步。
 
 ## 先看一眼
+
+聊天和一天卡是这样：
+
+<p align="center">
+  <img src="assets/screenshots/chat.png" width="250" alt="聊天界面">
+  <img src="assets/screenshots/day.png" width="250" alt="一天卡">
+</p>
 
 不用装任何东西：
 

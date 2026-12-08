@@ -330,7 +330,12 @@ async function main() {
   // ---- 鉴权 ----
   async function me(req) {
     const auth = req.headers.authorization || '';
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    let token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    // 浏览器 <img> 不能带 Authorization；只给媒体读取开 query token
+    if (!token) {
+      const url = new URL(req.url, 'http://x');
+      if (url.pathname.startsWith('/v1/media/')) token = url.searchParams.get('token') || '';
+    }
     if (!token) return null;
     const s = await repo.findSession(token);
     if (!s) return null;

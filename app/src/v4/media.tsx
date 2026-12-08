@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, StyleProp, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, StyleProp, StyleSheet, Text, View } from 'react-native';
 import * as FS from 'expo-file-system/legacy';
 import { C } from './theme';
 import { getBase, getToken } from './api';
@@ -23,6 +23,7 @@ export function MediaImage({
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     let alive = true;
     setUri(null);
     setFailed(false);
@@ -44,6 +45,11 @@ export function MediaImage({
       alive = false;
     };
   }, [mediaId, full]);
+
+  if (Platform.OS === 'web') {
+    const query = `${full ? '' : 'thumb=1&'}token=${encodeURIComponent(getToken())}`;
+    return <Image source={{ uri: `${getBase()}/v1/media/${mediaId}?${query}` }} style={style} />;
+  }
 
   if (failed) {
     return (
